@@ -1,9 +1,15 @@
+import { useEffect, useMemo, useState } from "react";
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ArchWalletKitProvider } from "@arch-network/wallet-connect-kit";
 import { Shell } from "./components/Shell";
 import { AnsWalletPortBridge, WalletPicker } from "./components/WalletPicker";
 import { ArchWalletProvider, useArchWallet } from "./hooks/useArchWallet";
-import { ANS_WALLET_KIT_CONFIG } from "./lib/kit-config";
+import { getWalletKitConfig } from "./lib/kit-config";
+import {
+  getActiveNetwork,
+  subscribeActiveNetwork,
+  type AnsNetwork,
+} from "./lib/network";
 import { ExploreView } from "./views/ExploreView";
 import { ManageView } from "./views/ManageView";
 import { MyNamesView } from "./views/MyNamesView";
@@ -17,20 +23,26 @@ function WalletPickerHost() {
 }
 
 export default function App() {
+  const [network, setNetwork] = useState<AnsNetwork>(() => getActiveNetwork());
+
+  useEffect(() => subscribeActiveNetwork(setNetwork), []);
+
+  const kitConfig = useMemo(() => getWalletKitConfig(network), [network]);
+
   return (
-    <ArchWalletKitProvider config={ANS_WALLET_KIT_CONFIG}>
+    <ArchWalletKitProvider key={network} config={kitConfig}>
       <ArchWalletProvider>
         <AnsWalletPortBridge />
         <WalletPickerHost />
         <HashRouter>
           <Routes>
             <Route element={<Shell />}>
-              <Route index element={<SearchView />} />
-              <Route path="explore" element={<ExploreView />} />
-              <Route path="register" element={<RegisterView />} />
-              <Route path="view" element={<ViewNameView />} />
-              <Route path="manage" element={<ManageView />} />
-              <Route path="names" element={<MyNamesView />} />
+              <Route index element={<SearchView key={network} />} />
+              <Route path="explore" element={<ExploreView key={network} />} />
+              <Route path="register" element={<RegisterView key={network} />} />
+              <Route path="view" element={<ViewNameView key={network} />} />
+              <Route path="manage" element={<ManageView key={network} />} />
+              <Route path="names" element={<MyNamesView key={network} />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>

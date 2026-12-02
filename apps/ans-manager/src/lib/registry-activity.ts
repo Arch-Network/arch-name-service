@@ -16,9 +16,9 @@
 import {
   bytesToHex,
   canonicalizeName,
-  loadTestnetManifest,
 } from "@arch-network/ans-sdk";
 import { decodeArchAddress, encodeArchAddress } from "./ans";
+import { getActiveManifest, getActiveRegistryStatus } from "./network";
 import {
   decodeAnsInstructions,
   explorerCreatedAt,
@@ -56,7 +56,7 @@ function toEpochMs(createdAt: string | null): number | null {
 
 /** The ANS program account, base58, as the Explorer addresses it. */
 export function programAccountAddress(): string {
-  return encodeArchAddress(decodeArchAddress(loadTestnetManifest().programId));
+  return encodeArchAddress(decodeArchAddress(getActiveManifest().programId));
 }
 
 export const EMPTY_REGISTRY_TIMELINE: RegistryTimeline = {
@@ -74,9 +74,12 @@ export const EMPTY_REGISTRY_TIMELINE: RegistryTimeline = {
 export async function fetchRegistryTimeline(
   opts: { pages?: number } = {},
 ): Promise<RegistryTimeline> {
+  if (!getActiveRegistryStatus().deployed) {
+    return EMPTY_REGISTRY_TIMELINE;
+  }
   const pages = Math.max(1, Math.floor(opts.pages ?? DEFAULT_PAGES));
   const address = programAccountAddress();
-  const programIdHex = loadTestnetManifest().programId.toLowerCase();
+  const programIdHex = getActiveManifest().programId.toLowerCase();
 
   const registrations: RegistrationEvent[] = [];
   const registeredAtByName = new Map<string, number>();

@@ -96,6 +96,7 @@ export {
   ArchRpcError,
   createArchRpcTransport,
   isTransactionNotIndexedError,
+  type ArchRpcTransportOptions,
 } from "./transport/arch-rpc.js";
 export {
   createExplorerRestTransport,
@@ -105,8 +106,12 @@ export {
 export { createSplitAnsTransport } from "./transport/split.js";
 export {
   archRpcParams,
+  archRpcParamsFor,
+  archValidatorRpcParams,
+  inferArchRpcStyle,
   normalizeRuntimeTransaction,
   type AccountFilter,
+  type ArchRpcStyle,
 } from "./transport/rpc-params.js";
 export type {
   AccountInfo,

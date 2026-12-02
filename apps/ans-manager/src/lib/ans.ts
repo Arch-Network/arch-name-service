@@ -5,10 +5,12 @@ import {
   createSplitAnsTransport,
   isTransactionNotIndexedError,
   isTransactionPendingError,
+  loadMainnetManifest,
   loadTestnetManifest,
   makeAnsSigner,
   signAndSendInstruction,
   waitForTransaction,
+  type AnsTransport,
   type BuiltInstruction,
 } from "@arch-network/ans-sdk";
 import bs58 from "bs58";
@@ -26,6 +28,23 @@ import {
 } from "./ans-wallet-port";
 import { getActiveAnsWalletPort } from "./ans-wallet-session";
 import {
+  MAINNET_FUNDING_MESSAGE,
+  MAINNET_PENDING_MESSAGE,
+  MainnetDeploymentPendingError,
+  NETWORK_STORAGE_KEY,
+  allowedQuoteCurrencies,
+  getActiveExplorerRestUrl,
+  getActiveManifest,
+  getActiveNetwork,
+  getActiveRegistryStatus,
+  getActiveRpcUrl,
+  isMainnetDeployed,
+  setActiveNetwork,
+  subscribeActiveNetwork,
+  type AnsNetwork,
+  type AnsRegistryStatus,
+} from "./network";
+import {
   preferredSigner,
   rememberSignerObservation,
   signerCandidates,
@@ -40,51 +59,116 @@ import {
   type ConnectedAccount,
 } from "./wallet-status";
 
-// Production routes through CloudFront → Lambda → the authenticated testnet
-// indexer. RPC is reserved for writes and raw account-state reads that the
-// native Explorer REST API does not expose.
-const rpcUrl = import.meta.env.VITE_ARCH_RPC_URL ?? "/rpc";
-const explorerUrl = import.meta.env.VITE_EXPLORER_URL ?? "/explorer";
+export {
+  MAINNET_FUNDING_MESSAGE,
+  MAINNET_PENDING_MESSAGE,
+  MainnetDeploymentPendingError,
+  NETWORK_STORAGE_KEY,
+  allowedQuoteCurrencies,
+  getActiveExplorerRestUrl,
+  getActiveManifest,
+  getActiveNetwork,
+  getActiveRegistryStatus,
+  getActiveRpcUrl,
+  isMainnetDeployed,
+  setActiveNetwork,
+  subscribeActiveNetwork,
+  type AnsNetwork,
+  type AnsRegistryStatus,
+};
 
+export type AnsClientState =
+  | { status: "ready"; network: AnsNetwork; client: AnsClient }
+  | { status: "pending"; network: "mainnet"; message: typeof MAINNET_PENDING_MESSAGE };
+
+let cachedTransportNetwork: AnsNetwork | null = null;
+let cachedTransport: AnsTransport | null = null;
+let cachedClientNetwork: AnsNetwork | null = null;
 let cachedClient: AnsClient | null = null;
 
+subscribeActiveNetwork(() => {
+  cachedTransportNetwork = null;
+  cachedTransport = null;
+  cachedClientNetwork = null;
+  cachedClient = null;
+});
+
+export function getActiveTransport(
+  network: AnsNetwork = getActiveNetwork(),
+): AnsTransport {
+  if (!cachedTransport || cachedTransportNetwork !== network) {
+    cachedTransport = createSplitAnsTransport({
+      rpcUrl: getActiveRpcUrl(network),
+      explorerUrl: getActiveExplorerRestUrl(network),
+    });
+    cachedTransportNetwork = network;
+  }
+  return cachedTransport;
+}
+
+/**
+ * Structured client readiness state so callers can detect a pending mainnet
+ * registry deployment without catching an uncaught `ManifestMismatch`.
+ */
+export function getAnsClientState(): AnsClientState {
+  const network = getActiveNetwork();
+  if (network === "mainnet" && !isMainnetDeployed()) {
+    return {
+      status: "pending",
+      network: "mainnet",
+      message: MAINNET_PENDING_MESSAGE,
+    };
+  }
+  return {
+    status: "ready",
+    network,
+    client: getAnsClient(),
+  };
+}
+
 export function getAnsClient(): AnsClient {
-  if (!cachedClient) {
-    cachedClient = new AnsClient(
-      loadTestnetManifest(),
-      createSplitAnsTransport({ rpcUrl, explorerUrl }),
-    );
+  const network = getActiveNetwork();
+  if (network === "mainnet" && !isMainnetDeployed()) {
+    throw new MainnetDeploymentPendingError();
+  }
+  if (!cachedClient || cachedClientNetwork !== network) {
+    const manifest =
+      network === "mainnet" ? loadMainnetManifest() : loadTestnetManifest();
+    cachedClient = new AnsClient(manifest, getActiveTransport(network));
+    cachedClientNetwork = network;
   }
   return cachedClient;
 }
 
 export const ansClient = {
   get transport() {
-    return getAnsClient().transport;
+    return getActiveTransport();
   },
-  fetchRegistryConfig: (...args: Parameters<AnsClient["fetchRegistryConfig"]>) =>
-    getAnsClient().fetchRegistryConfig(...args),
-  fetchNameAccount: (...args: Parameters<AnsClient["fetchNameAccount"]>) =>
+  fetchRegistryConfig: async (
+    ...args: Parameters<AnsClient["fetchRegistryConfig"]>
+  ) => getAnsClient().fetchRegistryConfig(...args),
+  fetchNameAccount: async (...args: Parameters<AnsClient["fetchNameAccount"]>) =>
     getAnsClient().fetchNameAccount(...args),
-  resolveOwner: (...args: Parameters<AnsClient["resolveOwner"]>) =>
+  resolveOwner: async (...args: Parameters<AnsClient["resolveOwner"]>) =>
     getAnsClient().resolveOwner(...args),
-  resolveRecord: (...args: Parameters<AnsClient["resolveRecord"]>) =>
+  resolveRecord: async (...args: Parameters<AnsClient["resolveRecord"]>) =>
     getAnsClient().resolveRecord(...args),
-  resolvePrimary: (...args: Parameters<AnsClient["resolvePrimary"]>) =>
+  resolvePrimary: async (...args: Parameters<AnsClient["resolvePrimary"]>) =>
     getAnsClient().resolvePrimary(...args),
-  listOwnedNames: (...args: Parameters<AnsClient["listOwnedNames"]>) =>
+  listOwnedNames: async (...args: Parameters<AnsClient["listOwnedNames"]>) =>
     getAnsClient().listOwnedNames(...args),
-  listNameAccounts: (...args: Parameters<AnsClient["listNameAccounts"]>) =>
+  listNameAccounts: async (...args: Parameters<AnsClient["listNameAccounts"]>) =>
     getAnsClient().listNameAccounts(...args),
-  listRecentNames: (...args: Parameters<AnsClient["listRecentNames"]>) =>
+  listRecentNames: async (...args: Parameters<AnsClient["listRecentNames"]>) =>
     getAnsClient().listRecentNames(...args),
-  listActiveListings: (...args: Parameters<AnsClient["listActiveListings"]>) =>
-    getAnsClient().listActiveListings(...args),
-  fetchListing: (...args: Parameters<AnsClient["fetchListing"]>) =>
+  listActiveListings: async (
+    ...args: Parameters<AnsClient["listActiveListings"]>
+  ) => getAnsClient().listActiveListings(...args),
+  fetchListing: async (...args: Parameters<AnsClient["fetchListing"]>) =>
     getAnsClient().fetchListing(...args),
-  fetchOffer: (...args: Parameters<AnsClient["fetchOffer"]>) =>
+  fetchOffer: async (...args: Parameters<AnsClient["fetchOffer"]>) =>
     getAnsClient().fetchOffer(...args),
-  listOffersForName: (...args: Parameters<AnsClient["listOffersForName"]>) =>
+  listOffersForName: async (...args: Parameters<AnsClient["listOffersForName"]>) =>
     getAnsClient().listOffersForName(...args),
   buildRegister: (...args: Parameters<AnsClient["buildRegister"]>) =>
     getAnsClient().buildRegister(...args),
@@ -108,11 +192,11 @@ export const ansClient = {
     getAnsClient().buildSetPrimary(...args),
   buildClearPrimary: (...args: Parameters<AnsClient["buildClearPrimary"]>) =>
     getAnsClient().buildClearPrimary(...args),
-  fetchRecord: (...args: Parameters<AnsClient["fetchRecord"]>) =>
+  fetchRecord: async (...args: Parameters<AnsClient["fetchRecord"]>) =>
     getAnsClient().fetchRecord(...args),
-  fetchNameProfile: (...args: Parameters<AnsClient["fetchNameProfile"]>) =>
+  fetchNameProfile: async (...args: Parameters<AnsClient["fetchNameProfile"]>) =>
     getAnsClient().fetchNameProfile(...args),
-  fetchReverse: (...args: Parameters<AnsClient["fetchReverse"]>) =>
+  fetchReverse: async (...args: Parameters<AnsClient["fetchReverse"]>) =>
     getAnsClient().fetchReverse(...args),
 };
 
@@ -176,24 +260,24 @@ function requireArchKey(archAddress: string): Uint8Array {
 /** True when the Arch account already exists on-chain (no faucet setup needed). */
 export async function archAccountExists(archAddress: string): Promise<boolean> {
   const pubkey = requireArchKey(archAddress);
-  return Boolean(await getAnsClient().transport.readAccountInfo(pubkey));
+  return Boolean(await getActiveTransport().readAccountInfo(pubkey));
 }
 
 /**
  * Create the connected Arch account on-chain via the testnet faucet.
- * Required before the account can fee-pay ANS mutations, and it costs the
- * user a wallet approval of its own: the faucet hands back an unsigned
- * account-creation transaction that the new account itself must co-sign.
- *
- * `signHash` is injected rather than calling the wallet directly so the
- * caller can pin every signature in a multi-approval flow to the same
- * origin-bound account that fee-pays the follow-up mutation.
+ * Disabled on mainnet — mainnet accounts must be funded with ARCH before
+ * registering `.arch` names.
  */
 export async function createArchAccountWithFaucet(
   archAddress: string,
   signHash: ArchHashSigner,
 ): Promise<void> {
+  if (getActiveNetwork() === "mainnet") {
+    throw new Error(MAINNET_FUNDING_MESSAGE);
+  }
   const pubkey = requireArchKey(archAddress);
+  const rpcUrl = getActiveRpcUrl("testnet");
+  const transport = getActiveTransport("testnet");
 
   // This is the one ANS RPC call that does not go through the SDK transport
   // (the faucet hands back an unsigned transaction rather than a result the
@@ -250,16 +334,16 @@ export async function createArchAccountWithFaucet(
     ...body.result,
     signatures: [...body.result.signatures, Array.from(fromHex(userSigHex))],
   };
-  const txid = await getAnsClient().transport.sendTransaction(signed);
+  const txid = await transport.sendTransaction(signed);
   debugLog("faucet:submitted", { txid });
 
   // The account becoming readable is the signal that matters — the next step
   // needs it as fee payer. A status lookup that fails along the way is not a
   // failed account creation and must never abort the wait.
   const outcome = await waitForTransaction({
-    transport: getAnsClient().transport,
+    transport,
     txid,
-    isComplete: async () => Boolean(await getAnsClient().transport.readAccountInfo(pubkey)),
+    isComplete: async () => Boolean(await transport.readAccountInfo(pubkey)),
     // Two live testnet runs on 2026-07-28 took 24.6s and 63.7s, so the spread
     // here is wide and a tight deadline is the wrong bet: giving up early
     // strands the user between the two approvals of a single action, having
@@ -429,10 +513,11 @@ export function confirmingNotice(
   subject: string,
 ): { title: string; message: string } | null {
   if (progress?.stage !== "confirming") return null;
+  const network = getActiveNetwork();
   return {
     title: "Waiting for the network to confirm…",
     message:
-      `Arch has your ${subject} — nothing more to approve. Confirmation on testnet ` +
+      `Arch has your ${subject} — nothing more to approve. Confirmation on ${network} ` +
       "usually takes a few seconds and occasionally up to a minute. Leave this page open.",
   };
 }
@@ -990,7 +1075,18 @@ async function runSubmitAttempt(params: {
 }): Promise<{ txid: string; confirmed: boolean }> {
   const { actorArchAddress, reportedArchAddress, attempt } = params;
   const pinnedAt = Date.now();
+  const activeNetwork = getActiveNetwork();
+  if (activeNetwork === "mainnet" && !isMainnetDeployed()) {
+    throw new AnsStepError("mutation", null, new MainnetDeploymentPendingError());
+  }
   const needsAccountSetup = !(await archAccountExists(actorArchAddress));
+  if (needsAccountSetup && activeNetwork === "mainnet") {
+    throw new AnsStepError(
+      "account-setup",
+      null,
+      new Error(MAINNET_FUNDING_MESSAGE),
+    );
+  }
   const approvalTotal = needsAccountSetup ? 2 : 1;
   debugLog("submit:attempt", {
     attempt,
@@ -1079,7 +1175,7 @@ async function runSubmitAttempt(params: {
       phase = "mutation";
     }
     const txid = await signAndSendInstruction({
-      transport: getAnsClient().transport,
+      transport: getActiveTransport(),
       instruction: await params.build(actorArchAddress),
       feePayer: requireArchKey(actorArchAddress),
       signer: makeAnsSigner({
@@ -1264,11 +1360,12 @@ export function formatAnsMutationError(error: unknown): string {
     // the released extension picks the signing account from the wallet's
     // *active* account, not from the site connection, so rebinding the
     // origin changes nothing about which key signs.
+    const networkLabel = getActiveNetwork() === "mainnet" ? "Mainnet" : "Testnet";
     return (
       "Arch Wallet signed with a different account than the one paying for this " +
       "transaction, so the network rejected it. Nothing changed on-chain. Open Arch " +
-      "Wallet, make the account you want to use the active account (the one its home " +
-      "screen shows), stay on Testnet, then try again."
+      `Wallet, make the account you want to use the active account (the one its home ` +
+      `screen shows), stay on ${networkLabel}, then try again.`
     );
   }
   // Checked before the generic invalid-params branch below, because the
@@ -1287,8 +1384,9 @@ export function formatAnsMutationError(error: unknown): string {
     // bundle is stale". It means the endpoint changed its contract, which a
     // refresh cannot fix and only an operator can.
     const method = error instanceof ArchRpcError ? error.method : null;
+    const network = getActiveNetwork();
     return (
-      `The Arch testnet RPC endpoint rejected a well-formed ${method ?? "RPC"} request ` +
+      `The Arch ${network} RPC endpoint rejected a well-formed ${method ?? "RPC"} request ` +
       "as invalid params, which means the endpoint's expected request format changed. " +
       "Nothing was registered and nothing was charged. Retrying will not help — report " +
       `this to the Arch team with the technical details below. (${raw})`

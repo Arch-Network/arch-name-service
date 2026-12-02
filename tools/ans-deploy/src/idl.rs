@@ -13,7 +13,8 @@ use arch_program::{
     system_instruction,
 };
 use arch_program::bitcoin::key::Keypair;
-use arch_sdk::{generate_new_keypair, ArchRpcClient, Config};
+use arch_sdk::blocking::ArchRpcClient;
+use arch_sdk::{generate_new_keypair, Config};
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 

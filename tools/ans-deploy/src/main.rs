@@ -13,7 +13,8 @@ use ans_protocol::{
 use anyhow::{bail, Context, Result};
 use arch_program::bitcoin::Network;
 use arch_program::{account::AccountMeta, instruction::Instruction, pubkey::Pubkey};
-use arch_sdk::{with_secret_key_file, ArchRpcClient, Config};
+use arch_sdk::blocking::ArchRpcClient;
+use arch_sdk::{with_secret_key_file, Config};
 use borsh::to_vec;
 use serde::Serialize;
 

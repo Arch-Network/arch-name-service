@@ -11,8 +11,9 @@ import {
   hexToBytes,
   type NameInstruction,
 } from "@arch-network/ans-sdk";
+import { getActiveExplorerRestUrl } from "./network";
 
-export const EXPLORER_BASE = (import.meta.env.VITE_EXPLORER_URL ?? "/explorer").replace(
+export const EXPLORER_BASE = (import.meta.env.VITE_EXPLORER_URL ?? "/rest/mainnet").replace(
   /\/+$/,
   "",
 );
@@ -100,7 +101,7 @@ export async function fetchTransactionRows(
   const page = Math.max(1, Math.floor(opts.page ?? 1));
   const query = new URLSearchParams({ limit: String(limit) });
   if (page > 1) query.set("page", String(page));
-  const url = `${EXPLORER_BASE}/accounts/${encodeURIComponent(address)}/transactions/v2?${query}`;
+  const url = `${getActiveExplorerRestUrl()}/accounts/${encodeURIComponent(address)}/transactions/v2?${query}`;
   const response = await fetch(url, { headers: { accept: "application/json" } });
   if (response.status === 404) return [];
   if (!response.ok) {

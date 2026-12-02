@@ -14,5 +14,5 @@ entrypoint = []
 
 [dependencies]
 ans-protocol = { path = "../../crates/ans-protocol" }
-arch_program = "=0.6.2"
+arch_program = "0.13.1"
 borsh = { version = "=1.5.3", features = ["derive"] }

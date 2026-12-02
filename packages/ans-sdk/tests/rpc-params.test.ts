@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createArchRpcTransport } from "../src/transport/arch-rpc.js";
-import { archRpcParams } from "../src/transport/rpc-params.js";
+import {
+  archRpcParams,
+  archValidatorRpcParams,
+  inferArchRpcStyle,
+} from "../src/transport/rpc-params.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -211,5 +215,111 @@ describe("Arch JSON-RPC wire payloads", () => {
       createArchRpcTransport("/rpc").getProcessedTransaction("deadbeef"),
     ).rejects.toThrow("Arch txid must be 64 hex characters");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("Direct Arch validator JSON-RPC wire payloads", () => {
+  it("infers validator style for rpc.*.arch.network and /rpc/{mainnet,testnet}", () => {
+    expect(inferArchRpcStyle("https://rpc.mainnet.arch.network")).toBe("validator");
+    expect(inferArchRpcStyle("https://rpc.testnet.arch.network")).toBe("validator");
+    expect(inferArchRpcStyle("/rpc/mainnet")).toBe("validator");
+    expect(inferArchRpcStyle("/rpc/testnet")).toBe("validator");
+    expect(inferArchRpcStyle("/rpc")).toBe("indexer");
+    expect(inferArchRpcStyle("https://id.arch.network/rpc")).toBe("indexer");
+  });
+
+  it("read_account_info sends flat 32 bytes to rpc.mainnet.arch.network", async () => {
+    const fetchMock = stubRpc({ data: [], owner: [], lamports: 100, is_executable: false });
+
+    await createArchRpcTransport("https://rpc.mainnet.arch.network").readAccountInfo(PUBKEY);
+
+    expect(sentBody(fetchMock)).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "read_account_info",
+      params: PUBKEY_BYTES,
+    });
+  });
+
+  it("get_multiple_accounts sends flat pubkey list to rpc.mainnet.arch.network", async () => {
+    const fetchMock = stubRpc([null, null]);
+    const other = Uint8Array.from({ length: 32 }, (_, index) => 255 - index);
+
+    await createArchRpcTransport("https://rpc.mainnet.arch.network").getMultipleAccounts?.([
+      PUBKEY,
+      other,
+    ]);
+
+    expect(sentBody(fetchMock)).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "get_multiple_accounts",
+      params: [PUBKEY_BYTES, Array.from(other)],
+    });
+  });
+
+  it("get_processed_transaction sends bare hex string to validator and treats 404 as null", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          error: {
+            code: 404,
+            message: "error fetching transaction: NOT FOUND",
+            data: `txid: ${TXID}`,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      createArchRpcTransport("https://rpc.mainnet.arch.network").getProcessedTransaction(TXID),
+    ).resolves.toBeNull();
+    expect(sentBody(fetchMock)).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "get_processed_transaction",
+      params: TXID,
+    });
+    expect(archValidatorRpcParams.read_account_info(PUBKEY)).toEqual(PUBKEY_BYTES);
+  });
+
+  it("auto-switches from indexer to validator shape when a proxy fronts a validator", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            error: {
+              code: -32602,
+              message: "Invalid params",
+              data: "invalid type: sequence, expected u8 at line 1 column 1",
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { data: [7], owner: PUBKEY_BYTES, lamports: 500, is_executable: false },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const transport = createArchRpcTransport("/rpc");
+    const info = await transport.readAccountInfo(PUBKEY);
+    expect(info?.lamports).toBe(500);
+    expect(sentBody(fetchMock, 0)).toMatchObject({ params: [PUBKEY_BYTES] });
+    expect(sentBody(fetchMock, 1)).toMatchObject({ params: PUBKEY_BYTES });
   });
 });

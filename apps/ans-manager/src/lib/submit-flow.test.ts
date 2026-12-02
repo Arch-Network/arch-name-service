@@ -61,6 +61,7 @@ vi.mock("@arch-network/ans-sdk", async (importOriginal) => {
       transport = transport;
     },
     createArchRpcTransport: () => transport,
+    createSplitAnsTransport: () => transport,
     loadTestnetManifest: () => ({}),
     makeAnsSigner:
       (wallet: {
@@ -110,8 +111,14 @@ vi.mock("./bip322", () => ({
   },
 }));
 
-const { approvalNotice, submitWithWindowArch, WalletAccountChangedError, SignerMismatchError } =
-  await import("./ans");
+const {
+  approvalNotice,
+  createArchAccountWithFaucet,
+  setActiveNetwork,
+  submitWithWindowArch,
+  WalletAccountChangedError,
+  SignerMismatchError,
+} = await import("./ans");
 const { __resetSignerRegistry, rememberSeenAccount, signerObservation } = await import(
   "./signer-registry"
 );
@@ -200,6 +207,7 @@ beforeEach(() => {
     } as unknown as Storage;
   })();
   __resetSignerRegistry();
+  setActiveNetwork("testnet");
   transport.getBestBlockHash.mockResolvedValue(new Uint8Array(32));
   transport.sendTransaction.mockResolvedValue("faucet-txid");
   transport.getProcessedTransaction.mockResolvedValue({ status: "Processed" });
@@ -605,5 +613,13 @@ describe("submitWithWindowArch signer verification", () => {
 
     expect(outcome.txid).toBe("mutation-txid");
     expect(outcome.adopted).toBe(false);
+  });
+
+  it("refuses faucet account creation on mainnet", async () => {
+    setActiveNetwork("mainnet");
+    await expect(
+      createArchAccountWithFaucet(ACCOUNT_A.archAddress, async () => SIGNATURE_HEX),
+    ).rejects.toThrow("Fund your Arch account with ARCH to register .arch names");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });

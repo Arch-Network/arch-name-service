@@ -1,4 +1,6 @@
-export type ExplorerNetwork = "mainnet" | "testnet";
+import { getActiveNetwork, type AnsNetwork } from "./network";
+
+export type ExplorerNetwork = AnsNetwork;
 export type ExplorerKind = "tx" | "account";
 
 const EXPLORER_BASE: Record<ExplorerNetwork, string> = {
@@ -6,15 +8,21 @@ const EXPLORER_BASE: Record<ExplorerNetwork, string> = {
   testnet: "https://explorer.arch.network/testnet",
 };
 
-/** ANS manager is testnet-focused; callers can override for mainnet. */
-export const DEFAULT_EXPLORER_NETWORK: ExplorerNetwork = "testnet";
+/** Default network is mainnet; helpers follow the active runtime network. */
+export const DEFAULT_EXPLORER_NETWORK: ExplorerNetwork = "mainnet";
+
+export function explorerBaseUrl(
+  network: ExplorerNetwork = getActiveNetwork(),
+): string {
+  return EXPLORER_BASE[network];
+}
 
 export function explorerUrl(opts: {
   kind: ExplorerKind;
   value: string;
   network?: ExplorerNetwork;
 }): string {
-  const network = opts.network ?? DEFAULT_EXPLORER_NETWORK;
+  const network = opts.network ?? getActiveNetwork();
   const base = EXPLORER_BASE[network];
   const value = encodeURIComponent(opts.value);
   if (opts.kind === "tx") return `${base}/tx/${value}`;
@@ -23,14 +31,14 @@ export function explorerUrl(opts: {
 
 export function explorerTxUrl(
   txid: string,
-  network: ExplorerNetwork = DEFAULT_EXPLORER_NETWORK,
+  network: ExplorerNetwork = getActiveNetwork(),
 ): string {
   return explorerUrl({ kind: "tx", value: txid, network });
 }
 
 export function explorerAccountUrl(
   address: string,
-  network: ExplorerNetwork = DEFAULT_EXPLORER_NETWORK,
+  network: ExplorerNetwork = getActiveNetwork(),
 ): string {
   return explorerUrl({ kind: "account", value: address, network });
 }

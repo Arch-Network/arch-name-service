@@ -2,7 +2,8 @@ use anyhow::{bail, Context, Result};
 use arch_program::{
     bitcoin::key::Keypair, instruction::Instruction, pubkey::Pubkey, sanitized::ArchMessage,
 };
-use arch_sdk::{build_and_sign_transaction, ArchRpcClient, Config, Status};
+use arch_sdk::blocking::ArchRpcClient;
+use arch_sdk::{build_and_sign_transaction, Config, Status};
 
 pub fn send_and_confirm(
     client: &ArchRpcClient,

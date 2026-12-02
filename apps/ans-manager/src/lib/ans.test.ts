@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   ArchRpcError,
   TransactionPendingError,
@@ -7,23 +7,34 @@ import {
 import {
   accountMismatchFromError,
   accountMismatchUserMessage,
+  allowedQuoteCurrencies,
+  ansClient,
   AnsStepError,
   approvalNotice,
   assertAnsSigningSupported,
   confirmingNotice,
+  createArchAccountWithFaucet,
   encodeArchAddress,
   decodeArchAddress,
   formatAnsMutationError,
+  getActiveNetwork,
+  getAnsClientState,
+  isMainnetDeployed,
   isSignatureMismatchError,
   isWalletAccountChangedError,
+  MAINNET_FUNDING_MESSAGE,
+  MAINNET_PENDING_MESSAGE,
   MANAGE_ACTIONS,
   mutationFailureTitle,
   needsWalletReconnect,
+  NETWORK_STORAGE_KEY,
   reconnectArchWallet,
+  setActiveNetwork,
   UnsupportedWalletKindError,
   WalletAccountChangedError,
 } from "./ans";
 import { explorerUrl, truncateMiddle } from "./explorer";
+import { getWalletKitConfig } from "./kit-config";
 import {
   labelFromCanonical,
   parseRegisterLabelParam,
@@ -56,7 +67,54 @@ describe("ans manager helpers", () => {
     expect(canonicalizeName("alice.arch")).toBe("alice.arch");
   });
 
-  it("builds testnet explorer tx and account URLs", () => {
+  afterEach(() => {
+    localStorage.removeItem(NETWORK_STORAGE_KEY);
+    setActiveNetwork("mainnet");
+  });
+
+  it("defaults to mainnet and persists runtime network switching", () => {
+    localStorage.removeItem(NETWORK_STORAGE_KEY);
+    expect(getActiveNetwork()).toBe("mainnet");
+    expect(getWalletKitConfig().network).toBe("mainnet");
+    expect(allowedQuoteCurrencies()).toEqual(["Arch"]);
+
+    setActiveNetwork("testnet");
+    expect(getActiveNetwork()).toBe("testnet");
+    expect(localStorage.getItem(NETWORK_STORAGE_KEY)).toBe("testnet");
+    expect(getWalletKitConfig().network).toBe("testnet4");
+    expect(allowedQuoteCurrencies()).toEqual(["Arch", "Btc"]);
+  });
+
+  it("returns structured pending state when mainnet programId is placeholder zeros", async () => {
+    setActiveNetwork("mainnet");
+    expect(isMainnetDeployed()).toBe(false);
+    expect(getAnsClientState()).toEqual({
+      status: "pending",
+      network: "mainnet",
+      message: MAINNET_PENDING_MESSAGE,
+    });
+    await expect(ansClient.listNameAccounts()).rejects.toThrow(
+      MAINNET_PENDING_MESSAGE,
+    );
+  });
+
+  it("disables faucet on mainnet with an actionable funding message", async () => {
+    setActiveNetwork("mainnet");
+    await expect(
+      createArchAccountWithFaucet("11".repeat(32), async () => "00".repeat(64)),
+    ).rejects.toThrow(MAINNET_FUNDING_MESSAGE);
+  });
+
+  it("builds explorer URLs following the active network", () => {
+    setActiveNetwork("mainnet");
+    expect(explorerUrl({ kind: "tx", value: "abc" })).toBe(
+      "https://explorer.arch.network/tx/abc",
+    );
+    expect(explorerUrl({ kind: "account", value: "ArchAddr1" })).toBe(
+      "https://explorer.arch.network/accounts/ArchAddr1",
+    );
+
+    setActiveNetwork("testnet");
     expect(explorerUrl({ kind: "tx", value: "abc" })).toBe(
       "https://explorer.arch.network/testnet/tx/abc",
     );

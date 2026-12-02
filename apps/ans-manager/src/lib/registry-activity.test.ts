@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setActiveNetwork } from "./network";
 import {
   fetchRecentRegistrations,
   fetchRegistryTimeline,
@@ -45,7 +46,12 @@ function stubExplorer(transactions: unknown[]) {
 }
 
 describe("fetchRegistryTimeline", () => {
+  beforeEach(() => {
+    setActiveNetwork("testnet");
+  });
+
   afterEach(() => {
+    setActiveNetwork("mainnet");
     vi.unstubAllGlobals();
   });
 
@@ -114,7 +120,12 @@ describe("fetchRegistryTimeline", () => {
 });
 
 describe("fetchRecentRegistrations", () => {
+  beforeEach(() => {
+    setActiveNetwork("testnet");
+  });
+
   afterEach(() => {
+    setActiveNetwork("mainnet");
     vi.unstubAllGlobals();
   });
 

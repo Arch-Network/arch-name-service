@@ -19,10 +19,12 @@ import { StatusNotice } from "../components/StatusNotice";
 import { useArchWallet } from "../hooks/useArchWallet";
 import {
   MANAGE_ACTIONS,
+  allowedQuoteCurrencies,
   ansClient,
   archAddressesEqual,
   decodeArchAddress,
   encodeArchAddress,
+  getActiveNetwork,
   submitWithWindowArch,
 } from "../lib/ans";
 import {
@@ -113,7 +115,15 @@ export function ViewNameView() {
   /** Which action produced `actionTxid` / `actionError`, so feedback renders beside its button. */
   const [actionKind, setActionKind] = useState<string | null>(null);
   const [offerPrice, setOfferPrice] = useState("");
+  const activeNetwork = getActiveNetwork();
+  const quoteCurrencies = useMemo(
+    () => allowedQuoteCurrencies(activeNetwork),
+    [activeNetwork],
+  );
   const [offerCurrency, setOfferCurrency] = useState<QuoteCurrency>("Arch");
+  const effectiveOfferCurrency: QuoteCurrency = quoteCurrencies.includes(offerCurrency)
+    ? offerCurrency
+    : "Arch";
   const [balance, setBalance] = useState<QuoteBalance | null>(null);
   const [balanceLoading, setBalanceLoading] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -202,7 +212,7 @@ export function ViewNameView() {
     }
     let cancelled = false;
     setBalanceLoading(true);
-    void fetchQuoteBalance(owner, offerCurrency)
+    void fetchQuoteBalance(owner, effectiveOfferCurrency)
       .then((next) => {
         if (!cancelled) setBalance(next);
       })
@@ -215,7 +225,7 @@ export function ViewNameView() {
     return () => {
       cancelled = true;
     };
-  }, [account?.archAddress, offerCurrency, refreshKey]);
+  }, [account?.archAddress, effectiveOfferCurrency, refreshKey]);
 
   const extras = useMemo(
     () => (profile ? extrasFromProfile(profile) : []),
@@ -233,7 +243,7 @@ export function ViewNameView() {
     !!canonicalName && !loading && !profile && !!error?.includes("not registered");
   const cta = walletStatusCta(status);
   const topOffer = offers[0] ?? null;
-  const offerBaseUnits = parseQuoteAmount(offerPrice, offerCurrency);
+  const offerBaseUnits = parseQuoteAmount(offerPrice, effectiveOfferCurrency);
   const offerExceedsBalance =
     !!balance && offerBaseUnits !== null && offerBaseUnits > balance.spendable;
   const offerAmountValid =
@@ -315,16 +325,16 @@ export function ViewNameView() {
 
   async function onMakeOffer() {
     if (!canonicalName) return;
-    const price = parseQuoteAmount(offerPrice, offerCurrency);
+    const price = parseQuoteAmount(offerPrice, effectiveOfferCurrency);
     if (price === null || price <= 0n) {
       setActionKind(MANAGE_ACTIONS.makeOffer);
-      setActionError(`Enter a valid positive ${quoteSymbol(offerCurrency)} amount.`);
+      setActionError(`Enter a valid positive ${quoteSymbol(effectiveOfferCurrency)} amount.`);
       return;
     }
     if (balance && price > balance.spendable) {
       setActionKind(MANAGE_ACTIONS.makeOffer);
       setActionError(
-        `Not enough ${quoteSymbol(offerCurrency)}. You can offer up to ${formatQuoteBaseUnits(balance.spendable, offerCurrency)} ${quoteSymbol(offerCurrency)}.`,
+        `Not enough ${quoteSymbol(effectiveOfferCurrency)}. You can offer up to ${formatQuoteBaseUnits(balance.spendable, effectiveOfferCurrency)} ${quoteSymbol(effectiveOfferCurrency)}.`,
       );
       return;
     }
@@ -334,7 +344,7 @@ export function ViewNameView() {
           ansClient.buildMakeOffer(
             decodeArchAddress(actor),
             canonicalName,
-            offerCurrency,
+            effectiveOfferCurrency,
             price,
           ),
       ),
@@ -400,7 +410,11 @@ export function ViewNameView() {
         <StatusNotice
           tone="success"
           title={`${canonicalName} is available`}
-          message="Free on testnet. Yours permanently once you register."
+          message={
+            activeNetwork === "testnet"
+              ? "Free on testnet. Yours permanently once you register."
+              : "Available on Arch Mainnet. Yours permanently once you register."
+          }
           action={
             <Link className="btn btn-primary btn-full" to={registerPathForLabel(canonicalName)}>
               Register {canonicalName}
@@ -542,7 +556,8 @@ export function ViewNameView() {
                         <h3 className="section-heading">Make an offer</h3>
                         <QuoteAmountSelector
                           amount={offerPrice}
-                          currency={offerCurrency}
+                          currency={effectiveOfferCurrency}
+                          allowedCurrencies={quoteCurrencies}
                           label="Offer amount"
                           balance={balance}
                           balanceLoading={balanceLoading}
@@ -568,7 +583,7 @@ export function ViewNameView() {
                             {busy === MANAGE_ACTIONS.makeOffer
                               ? "Submitting…"
                               : offerExceedsBalance
-                                ? `Insufficient ${quoteSymbol(offerCurrency)}`
+                                ? `Insufficient ${quoteSymbol(effectiveOfferCurrency)}`
                                 : "Make offer"}
                           </button>
                         )}

@@ -14,6 +14,7 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./manifests/mainnet.json": "./manifests/mainnet.json",
     "./manifests/testnet.json": "./manifests/testnet.json"
   },
   "files": [
@@ -28,7 +29,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@arch-network/arch-sdk": "^0.0.28",
+    "@arch-network/arch-sdk": "^0.13.0",
     "@noble/hashes": "^1.8.0",
     "bech32": "^2.0.0"
   },

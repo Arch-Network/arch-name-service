@@ -3,34 +3,36 @@ import { useEffect, useState } from "react";
 import { useArchWallet } from "../hooks/useArchWallet";
 import { useWalletRecovery } from "../hooks/useWalletRecovery";
 import { shortArchAddress } from "../lib/arch-identity";
+import { explorerBaseUrl } from "../lib/explorer";
+import {
+  getActiveNetwork,
+  getActiveRegistryStatus,
+  setActiveNetwork,
+  subscribeActiveNetwork,
+  type AnsNetwork,
+} from "../lib/network";
 import { walletCtaDisabled, walletStatusCta } from "../lib/wallet-status";
+import { ArchLogo } from "./ArchLogo";
 import { ExplorerLink } from "./ExplorerLink";
-
-/** Arch Prime glyph path (viewBox 0 0 544 393). */
-const BRAND_GLYPH_D =
-  "M92.3 392.3H5.5C1.2 392.3-1.4 387.6.8 384L226.9 24.7C236.7 9.3 253.5 0 272 0s35.3 9.2 45 24.7L543.1 384c2.3 3.6-.3 8.3-4.7 8.3H451.2c-1.9 0-3.7-1-4.7-2.6L306.3 166.2c-3.7-5.9-8.8-10.6-14.7-13.9-5.9-3.3-12.6-5-19.7-5-14.1 0-26.9 7-34.4 18.9L97 389.8c-1 1.6-2.8 2.5-4.7 2.5Z";
+import { StatusNotice } from "./StatusNotice";
 
 export function Shell() {
   const { status, reportedAccount, connecting, error, openWalletPicker } = useArchWallet();
   const recovery = useWalletRecovery();
-  const [theme, setTheme] = useState<"light" | "dark" | "system">("system");
+  const [network, setNetwork] = useState<AnsNetwork>(() => getActiveNetwork());
+  const registryStatus = getActiveRegistryStatus(network);
+  const networkLabel = network === "mainnet" ? "Mainnet" : "Testnet";
   const cta = walletStatusCta(status);
   const busy = connecting || recovery.working !== null;
   const providerLabel =
     reportedAccount?.providerLabel ??
     (reportedAccount?.providerId === "arch-extension" ? "Arch Wallet" : null);
 
+  useEffect(() => subscribeActiveNetwork(setNetwork), []);
+
   useEffect(() => {
-    const root = document.documentElement;
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const dark = theme === "dark" || (theme === "system" && media.matches);
-      root.dataset.theme = dark ? "dark" : "light";
-    };
-    apply();
-    media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
-  }, [theme]);
+    document.documentElement.dataset.theme = "dark";
+  }, []);
 
   const runHeaderCta = () => {
     if (!cta) return;
@@ -50,14 +52,8 @@ export function Shell() {
       <header className="topbar">
         <div className="topbar-main">
           <Link className="brand" to="/" aria-label="Arch ID home">
-            <svg className="brand-glyph" viewBox="0 0 544 393" aria-hidden="true">
-              <path d={BRAND_GLYPH_D} />
-            </svg>
+            <ArchLogo height={16} />
             <span className="brand-name">Arch ID</span>
-            <span className="network-pill">
-              <span className="network-dot" aria-hidden />
-              Testnet
-            </span>
           </Link>
           <nav className="nav" aria-label="ANS navigation">
             <NavLink to="/" end>Discover</NavLink>
@@ -66,16 +62,33 @@ export function Shell() {
             <NavLink to="/names">My names</NavLink>
           </nav>
           <div className="header-actions">
-            <select
-              className="theme-select"
-              aria-label="Theme"
-              value={theme}
-              onChange={(e) => setTheme(e.target.value as typeof theme)}
-            >
-              <option value="system">System</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
+            <div className="network-switcher" role="group" aria-label="Network">
+              <button
+                type="button"
+                className={`network-switcher-btn${network === "mainnet" ? " is-active" : ""}`}
+                aria-pressed={network === "mainnet"}
+                onClick={() => setActiveNetwork("mainnet")}
+              >
+                {network === "mainnet" ? (
+                  <span
+                    className={`network-dot${!registryStatus.deployed ? " is-pending" : ""}`}
+                    aria-hidden="true"
+                  />
+                ) : null}
+                Mainnet
+              </button>
+              <button
+                type="button"
+                className={`network-switcher-btn${network === "testnet" ? " is-active" : ""}`}
+                aria-pressed={network === "testnet"}
+                onClick={() => setActiveNetwork("testnet")}
+              >
+                {network === "testnet" ? (
+                  <span className="network-dot" aria-hidden="true" />
+                ) : null}
+                Testnet
+              </button>
+            </div>
             {reportedAccount ? (
               <ExplorerLink
                 kind="account"
@@ -102,6 +115,24 @@ export function Shell() {
         </div>
       </header>
       <main className="page-content">
+        {!registryStatus.deployed ? (
+          <div className="mainnet-pending-banner">
+            <StatusNotice
+              tone="info"
+              title={registryStatus.message}
+              message="The Arch Mainnet .arch registry program has not been deployed yet. Switch to Testnet to browse and register test names."
+              action={
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={() => setActiveNetwork("testnet")}
+                >
+                  Switch to Testnet
+                </button>
+              }
+            />
+          </div>
+        ) : null}
         {error && !cta ? (
           <p className="wallet-error" role="alert">Wallet connection failed. {error}</p>
         ) : null}
@@ -109,16 +140,17 @@ export function Shell() {
       </main>
       <footer className="site-footer">
         <p>
-          <svg className="footer-glyph" viewBox="0 0 544 393" aria-hidden="true">
-            <path d={BRAND_GLYPH_D} />
-          </svg>
-          Arch ID · Testnet
+          <ArchLogo height={11} />
+          <span>Arch ID · {networkLabel}</span>
         </p>
         <nav aria-label="Support links">
+          <a href="https://terminal.arch.network" target="_blank" rel="noreferrer">
+            Terminal ↗
+          </a>
           <a href="https://github.com/Arch-Network/arch-name-service" target="_blank" rel="noreferrer">
             Documentation
           </a>
-          <a href="https://explorer.arch.network/testnet" target="_blank" rel="noreferrer">
+          <a href={explorerBaseUrl(network)} target="_blank" rel="noreferrer">
             Network status
           </a>
         </nav>

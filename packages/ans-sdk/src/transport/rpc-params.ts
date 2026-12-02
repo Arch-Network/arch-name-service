@@ -35,6 +35,27 @@ export type AccountFilter =
   | { DataSize: number }
   | { DataContent: { offset: number; bytes: number[] } };
 
+/**
+ * Wire `params` convention for Arch JSON-RPC endpoints:
+ * - `"indexer"`: Explorer-hosted proxy (`read_account_info: [[bytes]]`,
+ *   `get_multiple_accounts: [[[bytes]]]`, `get_processed_transaction: { tx_id }`).
+ * - `"validator"`: Direct Arch validator RPC such as `https://rpc.mainnet.arch.network`
+ *   and `https://rpc.testnet.arch.network` (`read_account_info: [bytes]`,
+ *   `get_multiple_accounts: [[bytes]]`, `get_processed_transaction: "<hex>"`).
+ */
+export type ArchRpcStyle = "indexer" | "validator";
+
+/** Infer the wire `params` style from a JSON-RPC endpoint URL. */
+export function inferArchRpcStyle(rpcUrl: string): ArchRpcStyle {
+  if (/^https?:\/\/rpc\.[^/]*arch\.network(\/|$|\?)/i.test(rpcUrl)) {
+    return "validator";
+  }
+  if (/\/rpc\/(mainnet|testnet)(\/|$|\?)/i.test(rpcUrl)) {
+    return "validator";
+  }
+  return "indexer";
+}
+
 /** The 32 pubkey bytes behind a hex string or byte array. */
 function pubkeyBytes(pubkey: Uint8Array | string): number[] {
   const bytes =
@@ -197,3 +218,37 @@ export const archRpcParams = {
     return [];
   },
 } as const;
+
+/**
+ * Direct Arch validator JSON-RPC `params` builders, verified empirically
+ * against `https://rpc.mainnet.arch.network` and `https://rpc.testnet.arch.network`:
+ *
+ * - `read_account_info`: flat 32-byte array `[b0..b31]` (nested `[[b0..b31]]` fails -32602).
+ * - `get_multiple_accounts`: flat list of 32-byte arrays `[[b0..b31], ...]`.
+ * - `get_processed_transaction`: bare 64-char hex string `"<hex>"`.
+ */
+export const archValidatorRpcParams = {
+  read_account_info(pubkey: Uint8Array | string): number[] {
+    return pubkeyBytes(pubkey);
+  },
+
+  get_multiple_accounts(pubkeys: Array<Uint8Array | string>): number[][] {
+    return pubkeys.map((pubkey) => pubkeyBytes(pubkey));
+  },
+
+  get_program_accounts: archRpcParams.get_program_accounts,
+  create_account_with_faucet: archRpcParams.create_account_with_faucet,
+  send_transaction: archRpcParams.send_transaction,
+
+  get_processed_transaction(txid: string): string {
+    return txidHex(txid);
+  },
+
+  get_block_count: archRpcParams.get_block_count,
+  get_best_block_hash: archRpcParams.get_best_block_hash,
+  get_slot: archRpcParams.get_slot,
+} as const;
+
+export function archRpcParamsFor(style: ArchRpcStyle) {
+  return style === "validator" ? archValidatorRpcParams : archRpcParams;
+}

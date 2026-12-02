@@ -8,11 +8,11 @@
 import {
   canonicalizeName,
   deriveNameAddress,
-  loadTestnetManifest,
   nameHash,
 } from "@arch-network/ans-sdk";
 import { describeInstructionData, type ActivityAction } from "./activity-labels";
 import { decodeArchAddress, encodeArchAddress, getAnsClient } from "./ans";
+import { getActiveManifest, getActiveRegistryStatus } from "./network";
 import {
   ansInstructionPayloads,
   explorerBlockHeight,
@@ -82,6 +82,7 @@ export async function fetchNameActivity(
   nameAccountBase58OrHex: string,
   limit = 50,
 ): Promise<NameActivityItem[]> {
+  if (!getActiveRegistryStatus().deployed) return [];
   const address = normalizeNameAccountAddress(nameAccountBase58OrHex);
   if (!address) return [];
   const rows = await fetchTransactionRows(address, {
@@ -89,7 +90,7 @@ export async function fetchNameActivity(
     context: "name activity",
   });
   // Manifest programId is already hex — avoid constructing AnsClient just to label rows.
-  const programIdHex = loadTestnetManifest().programId.toLowerCase();
+  const programIdHex = getActiveManifest().programId.toLowerCase();
   return rows
     .map((row) => asActivityItem(row, programIdHex))
     .filter((row): row is NameActivityItem => row !== null);

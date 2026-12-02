@@ -7,11 +7,14 @@ import {
   quoteSymbol,
   QUOTE_DECIMALS,
 } from "../lib/quote-amount";
+import { allowedQuoteCurrencies } from "../lib/network";
 import type { QuoteBalance } from "../lib/quote-balance";
 
 type QuoteAmountSelectorProps = {
   amount: string;
   currency: QuoteCurrency;
+  /** Restrict selectable quote currencies (mainnet is ARCH-only; testnet allows ARCH + aBTC). */
+  allowedCurrencies?: readonly QuoteCurrency[];
   label?: string;
   /** Omit to hide the balance row (listings do not escrow funds). */
   balance?: QuoteBalance | null;
@@ -24,6 +27,7 @@ type QuoteAmountSelectorProps = {
 export function QuoteAmountSelector({
   amount,
   currency,
+  allowedCurrencies = allowedQuoteCurrencies(),
   label = "Amount",
   balance,
   balanceLoading = false,
@@ -32,11 +36,16 @@ export function QuoteAmountSelector({
   onCurrencyChange,
 }: QuoteAmountSelectorProps) {
   const helpId = useId();
-  const symbol = quoteSymbol(currency);
-  const baseUnits = parseQuoteAmount(amount, currency);
+  const options: readonly QuoteCurrency[] =
+    allowedCurrencies.length > 0 ? allowedCurrencies : (["Arch"] as const);
+  const effectiveCurrency: QuoteCurrency = options.includes(currency)
+    ? currency
+    : options[0]!;
+  const symbol = quoteSymbol(effectiveCurrency);
+  const baseUnits = parseQuoteAmount(amount, effectiveCurrency);
   const tooPrecise =
     amount.includes(".") &&
-    (amount.split(".")[1]?.length ?? 0) > QUOTE_DECIMALS[currency];
+    (amount.split(".")[1]?.length ?? 0) > QUOTE_DECIMALS[effectiveCurrency];
   const overBalance =
     !!balance && baseUnits !== null && baseUnits > balance.spendable;
   const showBalanceRow = balance !== undefined;
@@ -45,16 +54,16 @@ export function QuoteAmountSelector({
     <div className="quote-amount-selector">
       <div className="quote-amount-head">
         <div className="quote-currency-toggle" aria-label="Quote currency">
-          {(["Arch", "Btc"] as const).map((option) => (
+          {options.map((option) => (
             <button
               key={option}
               type="button"
               className={
-                currency === option
+                effectiveCurrency === option
                   ? "quote-currency-option quote-currency-option-active"
                   : "quote-currency-option"
               }
-              aria-pressed={currency === option}
+              aria-pressed={effectiveCurrency === option}
               onClick={() => onCurrencyChange(option)}
             >
               {quoteSymbol(option)}
@@ -71,7 +80,7 @@ export function QuoteAmountSelector({
             ) : (
               <>
                 <span className="mono">
-                  Bal {formatQuoteBaseUnits(balance.spendable, currency)} {symbol}
+                  Bal {formatQuoteBaseUnits(balance.spendable, effectiveCurrency)} {symbol}
                 </span>
                 {balance.spendable > 0n ? (
                   <button
@@ -79,7 +88,7 @@ export function QuoteAmountSelector({
                     className="quote-amount-max"
                     onClick={() =>
                       onAmountChange(
-                        formatQuoteBaseUnits(balance.spendable, currency),
+                        formatQuoteBaseUnits(balance.spendable, effectiveCurrency),
                       )
                     }
                   >
@@ -100,7 +109,7 @@ export function QuoteAmountSelector({
             inputMode="decimal"
             autoComplete="off"
             spellCheck={false}
-            placeholder={currency === "Btc" ? "0.001" : "1.0"}
+            placeholder={effectiveCurrency === "Btc" ? "0.001" : "1.0"}
             value={amount}
             aria-invalid={tooPrecise || overBalance}
             aria-describedby={helpId}
@@ -122,21 +131,21 @@ export function QuoteAmountSelector({
         }
       >
         {tooPrecise
-          ? `${symbol} supports up to ${QUOTE_DECIMALS[currency]} decimals.`
+          ? `${symbol} supports up to ${QUOTE_DECIMALS[effectiveCurrency]} decimals.`
           : overBalance
-            ? `Not enough ${symbol}. You can offer up to ${formatQuoteBaseUnits(balance!.spendable, currency)} ${symbol}.`
+            ? `Not enough ${symbol}. You can offer up to ${formatQuoteBaseUnits(balance!.spendable, effectiveCurrency)} ${symbol}.`
             : baseUnits !== null && amount
-              ? `${baseUnits.toLocaleString("en-US")} ${quoteBaseUnit(currency)} will be submitted on-chain.`
-              : `Enter an amount in ${symbol}, not raw ${quoteBaseUnit(currency)}.`}
+              ? `${baseUnits.toLocaleString("en-US")} ${quoteBaseUnit(effectiveCurrency)} will be submitted on-chain.`
+              : `Enter an amount in ${symbol}, not raw ${quoteBaseUnit(effectiveCurrency)}.`}
       </p>
 
       {showBalanceRow && balance && balance.reserved > 0n ? (
         <p className="quote-amount-note">
-          {formatQuoteBaseUnits(balance.reserved, currency)} {symbol} is held back
+          {formatQuoteBaseUnits(balance.reserved, effectiveCurrency)} {symbol} is held back
           for the offer account rent and network fee.
         </p>
       ) : null}
-      {currency === "Btc" ? (
+      {effectiveCurrency === "Btc" ? (
         <p className="quote-amount-note">
           aBTC is Arch Bitcoin with 8 decimals; it is not a native Bitcoin UTXO.
         </p>

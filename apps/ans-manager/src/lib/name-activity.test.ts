@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setActiveNetwork } from "./network";
 import {
   actionFromExplorerRow,
   fetchNameActivity,
@@ -41,7 +42,12 @@ describe("actionFromExplorerRow", () => {
 });
 
 describe("fetchNameActivity", () => {
+  beforeEach(() => {
+    setActiveNetwork("testnet");
+  });
+
   afterEach(() => {
+    setActiveNetwork("mainnet");
     vi.unstubAllGlobals();
   });
 

@@ -16,9 +16,10 @@ use arch_program::{
     account::AccountMeta, bitcoin::Network, hash::Hash, instruction::Instruction, pubkey::Pubkey,
     sanitized::ArchMessage, system_instruction,
 };
+use arch_sdk::blocking::ArchRpcClient;
 use arch_sdk::{
-    build_and_sign_transaction, generate_new_keypair, sign_message_bip322, AccountFilter,
-    ArchRpcClient, Config, RuntimeTransaction, Signature,
+    build_and_sign_transaction, generate_new_keypair, sign_message_bip322, AccountFilter, Config,
+    RuntimeTransaction, Signature,
 };
 use borsh::to_vec;
 use serde::Serialize;
@@ -397,13 +398,9 @@ fn fund_with_proxy_compat(
         .context("request faucet account-creation transaction")?
         .context("faucet returned no account-creation transaction")?;
     let message_hash = transaction.message.hash();
-    transaction
-        .signatures
-        .push(Signature::from(sign_message_bip322(
-            keypair,
-            &message_hash,
-            client.config.network,
-        )));
+    let signature = sign_message_bip322(keypair, &message_hash, client.config.network)
+        .context("sign faucet transaction")?;
+    transaction.signatures.push(Signature::from(signature));
     let txid = client
         .send_transaction(transaction)
         .context("submit signed faucet transaction")?;

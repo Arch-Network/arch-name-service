@@ -1,12 +1,12 @@
 import {
   TEXT_RECORD_CATALOG,
-  loadTestnetManifest,
   manifestSupportsTextRecords,
   textRecordSpec,
   validateTextRecordInput,
   type TextRecordKey,
   type TextRecordSpec,
 } from "@arch-network/ans-sdk";
+import { getActiveManifest } from "./network";
 
 export type RecordRowKind =
   | "arch-owner"
@@ -33,9 +33,9 @@ export interface ProfileRecordRow {
   revision: bigint;
 }
 
-const manifest = loadTestnetManifest();
-export const liveTextRecordsEnabled = manifestSupportsTextRecords(manifest.features);
-const tokenAtaEnabled = (manifest.tokenPrograms?.length ?? 0) > 0;
+export const liveTextRecordsEnabled = manifestSupportsTextRecords(
+  getActiveManifest().features,
+);
 
 const TEXT_GROUPS: Record<TextRecordKey, RecordGroupId> = {
   eth: "payments",
@@ -126,6 +126,11 @@ export function buildProfileRows(params: {
   taprootRevision: bigint;
   textByKey: Record<string, { revision: bigint; value: string } | null>;
 }): ProfileRecordRow[] {
+  const activeManifest = getActiveManifest();
+  const taprootPlaceholder =
+    activeManifest.bitcoinNetwork === "mainnet" ? "bc1p…" : "tb1p…";
+  const tokenAtaEnabled = (activeManifest.tokenPrograms?.length ?? 0) > 0;
+  const textRecordsWritable = manifestSupportsTextRecords(activeManifest.features);
   const rows: ProfileRecordRow[] = [
     {
       id: "arch-owner",
@@ -171,7 +176,7 @@ export function buildProfileRows(params: {
       monogram: "₿",
       description: "Bech32m Taproot payment address for this network.",
       group: "payments",
-      placeholder: "tb1p…",
+      placeholder: taprootPlaceholder,
       writable: true,
       gateReason: null,
       currentDisplay: params.taprootDisplay,
@@ -207,8 +212,8 @@ export function buildProfileRows(params: {
       group: TEXT_GROUPS[spec.key],
       placeholder: spec.placeholder,
       textKey: spec.key,
-      writable: liveTextRecordsEnabled,
-      gateReason: liveTextRecordsEnabled ? null : "Not available on this network yet",
+      writable: textRecordsWritable,
+      gateReason: textRecordsWritable ? null : "Not available on this network yet",
       currentDisplay: existing?.value ?? null,
       published: Boolean(existing?.value),
       revision: existing?.revision ?? 0n,

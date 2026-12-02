@@ -16,12 +16,14 @@ import { useWalletRecovery } from "../hooks/useWalletRecovery";
 import {
   accountMismatchFromError,
   actingArchAddress,
+  allowedQuoteCurrencies,
   ansClient,
   archAddressesEqual,
   confirmingNotice,
   decodeArchAddress,
   approvalNotice,
   formatAnsMutationError,
+  getActiveNetwork,
   MANAGE_ACTIONS,
   mutationRetryLabel,
   pendingConfirmationMessage,
@@ -337,7 +339,7 @@ export function ManageView() {
       await run(
         MANAGE_ACTIONS.setTaproot,
         async (archAddress) => {
-          const value = parseTaprootAddress(draft, "testnet");
+          const value = parseTaprootAddress(draft, getActiveNetwork());
           const existing = await ansClient.fetchRecord(canonicalName!, "BitcoinTaproot");
           builtAgainstRevision = existing?.revision ?? 0n;
           return ansClient.buildSetRecord(
@@ -560,7 +562,8 @@ export function ManageView() {
             <>
               <QuoteAmountSelector
                 amount={listPrice}
-                currency={listCurrency}
+                currency={allowedQuoteCurrencies().includes(listCurrency) ? listCurrency : "Arch"}
+                allowedCurrencies={allowedQuoteCurrencies()}
                 label="Listing price"
                 onAmountChange={setListPrice}
                 onCurrencyChange={setListCurrency}
@@ -571,10 +574,16 @@ export function ManageView() {
                   busy ||
                   !ready ||
                   !canonicalName ||
-                  (parseQuoteAmount(listPrice, listCurrency) ?? 0n) <= 0n
+                  (parseQuoteAmount(
+                    listPrice,
+                    allowedQuoteCurrencies().includes(listCurrency) ? listCurrency : "Arch",
+                  ) ?? 0n) <= 0n
                 }
                 onClick={() => {
-                  const price = parseQuoteAmount(listPrice, listCurrency);
+                  const currency = allowedQuoteCurrencies().includes(listCurrency)
+                    ? listCurrency
+                    : "Arch";
+                  const price = parseQuoteAmount(listPrice, currency);
                   if (price === null || price <= 0n) return;
                   void run(
                     MANAGE_ACTIONS.list,
@@ -582,14 +591,14 @@ export function ManageView() {
                       ansClient.buildListName(
                         decodeArchAddress(archAddress),
                         canonicalName!,
-                        listCurrency,
+                        currency,
                         price,
                       ),
                     async () => {
                       const listing = await ansClient.fetchListing(canonicalName!);
                       return (
                         !!listing &&
-                        listing.currency === listCurrency &&
+                        listing.currency === currency &&
                         listing.price === price
                       );
                     },

@@ -75,9 +75,17 @@ export class AnsManagerStack extends cdk.Stack {
       },
     });
     const indexerIntegration = new apigateway.LambdaIntegration(indexerProxy);
-    indexerProxyApi.root
-      .addResource("rpc")
-      .addMethod("POST", indexerIntegration);
+    const rpcResource = indexerProxyApi.root.addResource("rpc");
+    rpcResource.addMethod("POST", indexerIntegration);
+    rpcResource.addResource("{network}").addMethod("POST", indexerIntegration);
+
+    const restResource = indexerProxyApi.root.addResource("rest");
+    restResource.addMethod("GET", indexerIntegration);
+    restResource.addMethod("HEAD", indexerIntegration);
+    const restProxy = restResource.addResource("{proxy+}");
+    restProxy.addMethod("GET", indexerIntegration);
+    restProxy.addMethod("HEAD", indexerIntegration);
+
     const explorerResource = indexerProxyApi.root.addResource("explorer");
     explorerResource.addMethod("GET", indexerIntegration);
     explorerResource.addMethod("HEAD", indexerIntegration);
@@ -126,6 +134,9 @@ function handler(event) {
       },
       additionalBehaviors: {
         "/rpc": proxyBehavior,
+        "/rpc/*": proxyBehavior,
+        "/rest": proxyBehavior,
+        "/rest/*": proxyBehavior,
         "/explorer": proxyBehavior,
         "/explorer/*": proxyBehavior,
       },

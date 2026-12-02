@@ -24,7 +24,7 @@ export function StatusNotice({
   const openDetail = detailOpen ?? tone === "error";
   return (
     <div
-      className={`notice notice-${tone === "info" ? "success" : tone}`}
+      className={`notice notice-${tone}`}
       role={tone === "error" ? "alert" : "status"}
       aria-live={tone === "error" ? "assertive" : "polite"}
     >

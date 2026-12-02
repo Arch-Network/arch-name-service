@@ -15,8 +15,8 @@
   },
   "dependencies": {
     "@arch-network/ans-sdk": "file:../../packages/ans-sdk",
-    "@arch-network/arch-sdk": "^0.0.28",
-    "@arch-network/wallet-connect-kit": "file:vendor/arch-network-wallet-connect-kit-0.1.0.tgz",
+    "@arch-network/arch-sdk": "^0.13.0",
+    "@arch-network/wallet-connect-kit": "^0.1.1",
     "@noble/curves": "^1.9.7",
     "@noble/hashes": "^1.8.0",
     "@omnisat/lasereyes": "^0.0.162",

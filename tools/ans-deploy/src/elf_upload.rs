@@ -19,9 +19,10 @@ use arch_program::loader_instruction;
 use arch_program::pubkey::Pubkey;
 use arch_program::system_instruction;
 use arch_sdk::arch_program::sanitized::ArchMessage;
+use arch_sdk::blocking::ArchRpcClient;
 use arch_sdk::{
-    build_and_sign_transaction, sign_message_bip322, ArchRpcClient, Config, RuntimeTransaction,
-    Signature, Status, MAX_TX_BATCH_SIZE,
+    build_and_sign_transaction, sign_message_bip322, Config, RuntimeTransaction, Signature, Status,
+    MAX_TX_BATCH_SIZE,
 };
 
 /// Network-enforced serialized runtime transaction size (Arch testnet / sdk 0.7+).
@@ -303,13 +304,15 @@ fn write_program_elf(
                 recent_blockhash,
             );
             let digest = message.hash();
+            let signature = sign_message_bip322(
+                &authority_keypair,
+                &digest,
+                client.config.network,
+            )
+            .map_err(|e| anyhow!("sign ELF write tx at offset {offset} failed: {e}"))?;
             let tx = RuntimeTransaction {
                 version: 0,
-                signatures: vec![Signature(sign_message_bip322(
-                    &authority_keypair,
-                    &digest,
-                    client.config.network,
-                ))],
+                signatures: vec![Signature(signature)],
                 message,
             };
             let len = tx.serialize().len();

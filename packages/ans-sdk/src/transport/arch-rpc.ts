@@ -1,5 +1,10 @@
 import { bytesToHex, hexToBytes } from "../hex.js";
-import { archRpcParams } from "./rpc-params.js";
+import {
+  archRpcParams,
+  archRpcParamsFor,
+  inferArchRpcStyle,
+  type ArchRpcStyle,
+} from "./rpc-params.js";
 import type {
   AccountInfo,
   AnsTransport,
@@ -8,6 +13,15 @@ import type {
 } from "./types.js";
 
 export { normalizeRuntimeTransaction } from "./rpc-params.js";
+
+export type ArchRpcTransportOptions = {
+  /**
+   * Wire `params` style. Defaults to `"auto"`, which infers `"validator"` for
+   * direct `rpc.*.arch.network` / `/rpc/{mainnet,testnet}` endpoints and
+   * `"indexer"` otherwise, falling back automatically on `-32602` shape errors.
+   */
+  style?: ArchRpcStyle | "auto";
+};
 
 /** Brief in-memory TTL for identical account reads (Strict Mode / overlapping views). */
 const ACCOUNT_CACHE_TTL_MS = 5_000;
@@ -117,11 +131,41 @@ export function isTransactionNotIndexedError(error: unknown): boolean {
 function isTransactionUnavailableError(error: unknown): boolean {
   if (
     error instanceof ArchRpcError &&
-    /transaction .*not found|not found in|no transaction/i.test(error.message)
+    (error.code === 404 ||
+      /transaction .*not found|not found in|no transaction/i.test(error.message))
   ) {
     return true;
   }
   return isTransactionNotIndexedError(error);
+}
+
+/**
+ * True when `-32602` indicates the endpoint expects the opposite wire param
+ * convention (validator flat vs indexer nested). Deliberately excludes the
+ * indexer's un-indexed txid reply (`invalid type: sequence, expected a string`).
+ */
+function isRpcStyleMismatch(
+  style: ArchRpcStyle,
+  method: "read_account_info" | "get_multiple_accounts" | "get_processed_transaction",
+  error: unknown,
+): boolean {
+  if (!(error instanceof ArchRpcError) || error.code !== -32602) return false;
+  const detail = `${error.data ?? ""} ${error.message}`;
+  if (style === "indexer") {
+    if (method === "read_account_info" || method === "get_multiple_accounts") {
+      return /invalid type: sequence, expected u8/i.test(detail);
+    }
+    return /invalid type: map, expected a string/i.test(detail);
+  }
+  if (method === "read_account_info") {
+    return /missing .*pubkey|invalid type: integer|expected a sequence|expected string/i.test(
+      detail,
+    );
+  }
+  if (method === "get_multiple_accounts") {
+    return /invalid type: integer|expected.*sequence|missing/i.test(detail);
+  }
+  return /missing .*tx_id|expected.*map|expected.*struct/i.test(detail);
 }
 
 async function rpc<T>(url: string, method: string, params: unknown): Promise<T> {
@@ -184,25 +228,48 @@ function pubkeyCacheKey(pubkey: Uint8Array | string): string {
 
 /**
  * Direct Arch JSON-RPC transport for browsers and Node.
- * Works against endpoints that expose `read_account_info` / `send_transaction`.
- *
- * Every `params` shape comes from `archRpcParams`; see that module for the
- * method-by-method table verified against the live indexer.
+ * Supports both direct Arch validators (`https://rpc.mainnet.arch.network`,
+ * `https://rpc.testnet.arch.network`) and Explorer-hosted RPC proxies.
  */
-export function createArchRpcTransport(rpcUrl: string): AnsTransport {
+export function createArchRpcTransport(
+  rpcUrl: string,
+  options: ArchRpcTransportOptions = {},
+): AnsTransport {
   const accountCache = new Map<string, { expiresAt: number; value: AccountInfo | null }>();
   const inflightReads = new Map<string, Promise<AccountInfo | null>>();
+  const allowAutoSwitch = !options.style || options.style === "auto";
+  let activeStyle: ArchRpcStyle =
+    options.style && options.style !== "auto" ? options.style : inferArchRpcStyle(rpcUrl);
+
+  async function callStyleAware<T>(
+    method: "read_account_info" | "get_multiple_accounts" | "get_processed_transaction",
+    buildParams: (style: ArchRpcStyle) => unknown,
+  ): Promise<T> {
+    const firstStyle = activeStyle;
+    try {
+      return await rpc<T>(rpcUrl, method, buildParams(firstStyle));
+    } catch (error) {
+      if (allowAutoSwitch && isRpcStyleMismatch(firstStyle, method, error)) {
+        const alternate: ArchRpcStyle = firstStyle === "validator" ? "indexer" : "validator";
+        activeStyle = alternate;
+        return await rpc<T>(rpcUrl, method, buildParams(alternate));
+      }
+      throw error;
+    }
+  }
 
   async function readAccountInfoUncached(
     pubkey: Uint8Array | string,
   ): Promise<AccountInfo | null> {
     try {
-      const result = await rpc<{
+      const result = await callStyleAware<{
         data?: unknown;
         owner?: unknown;
         lamports?: number;
         is_executable?: boolean;
-      } | null>(rpcUrl, "read_account_info", archRpcParams.read_account_info(pubkey));
+      } | null>("read_account_info", (style) =>
+        archRpcParamsFor(style).read_account_info(pubkey),
+      );
       return parseAccountPayload(result);
     } catch (error) {
       // Arch RPC returns a JSON-RPC error for missing accounts instead of null.
@@ -236,7 +303,7 @@ export function createArchRpcTransport(rpcUrl: string): AnsTransport {
 
     async getMultipleAccounts(pubkeys) {
       if (pubkeys.length === 0) return [];
-      const result = await rpc<
+      const result = await callStyleAware<
         Array<{
           data?: unknown;
           owner?: unknown;
@@ -244,7 +311,9 @@ export function createArchRpcTransport(rpcUrl: string): AnsTransport {
           is_executable?: boolean;
           key?: unknown;
         } | null>
-      >(rpcUrl, "get_multiple_accounts", archRpcParams.get_multiple_accounts(pubkeys));
+      >("get_multiple_accounts", (style) =>
+        archRpcParamsFor(style).get_multiple_accounts(pubkeys),
+      );
 
       const accounts = (result ?? []).map((entry) => parseAccountPayload(entry));
       // Pad/truncate to request length so callers can zip by index.
@@ -313,10 +382,9 @@ export function createArchRpcTransport(rpcUrl: string): AnsTransport {
     async getProcessedTransaction(txid) {
       let result: { status?: unknown; error?: string } | null;
       try {
-        result = await rpc<{ status?: unknown; error?: string } | null>(
-          rpcUrl,
+        result = await callStyleAware<{ status?: unknown; error?: string } | null>(
           "get_processed_transaction",
-          archRpcParams.get_processed_transaction(txid),
+          (style) => archRpcParamsFor(style).get_processed_transaction(txid),
         );
       } catch (error) {
         // Not indexed yet is not a failure; callers poll until it appears.
@@ -338,12 +406,23 @@ export function createArchRpcTransport(rpcUrl: string): AnsTransport {
         if ("Processed" in statusObj || "Confirmed" in statusObj) {
           return { status: "Processed" };
         }
-        // The indexer reports `status: { type: "Processed" }`.
+        // Indexer (`{ type: "Processed" }`) and arch_sdk 0.13+ (`{ type: "processed" }`
+        // / `{ type: "failed", message: "..." }`).
         if (typeof statusObj.type === "string") {
-          return {
-            status: statusObj.type,
-            error: statusObj.type === "Failed" ? (result.error ?? "failed") : result.error,
-          };
+          const normalized = statusObj.type.toLowerCase();
+          if (normalized === "failed") {
+            return {
+              status: "Failed",
+              error: String(statusObj.message ?? result.error ?? "failed"),
+            };
+          }
+          if (normalized === "processed" || normalized === "confirmed") {
+            return { status: "Processed", error: result.error };
+          }
+          if (normalized === "queued") {
+            return { status: "Queued", error: result.error };
+          }
+          return { status: statusObj.type, error: result.error };
         }
       }
       return { status: String(result.status ?? "Unknown"), error: result.error };
