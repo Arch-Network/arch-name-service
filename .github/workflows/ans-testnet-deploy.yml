@@ -70,7 +70,9 @@ jobs:
         if: ${{ inputs.dry_run == false && (inputs.operation == 'deploy' || inputs.operation == 'upgrade') }}
         run: |
           set -euo pipefail
-          curl -sSfL https://release.anza.xyz/stable/install | sh
+          # Pin Agave 3.1.9 (platform-tools v1.52) matching arch-network CI;
+          # floating `stable` defaults to sbpfv3 and fails to link Arch SBF v0 syscalls.
+          curl -sSfL https://release.anza.xyz/v3.1.9/install | sh
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
           # The platform-tools cross clang does not add Debian's multiarch
