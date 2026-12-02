@@ -3,7 +3,7 @@ import {
   canonicalizeName,
   parseTaprootAddress,
 } from "@arch-network/ans-sdk";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ExplorerLink } from "../components/ExplorerLink";
 import { ProfileRecords } from "../components/ProfileRecords";
 import { QuoteAmountSelector } from "../components/QuoteAmountSelector";
@@ -65,12 +65,22 @@ import {
   type WalletStatusAction,
 } from "../lib/wallet-status";
 
+type ManagePane = "identity" | "records" | "marketplace" | "ownership";
+
+const SETTINGS_PANES: ReadonlyArray<{ id: ManagePane; label: string }> = [
+  { id: "identity", label: "Identity" },
+  { id: "records", label: "Addresses & Records" },
+  { id: "marketplace", label: "Marketplace" },
+  { id: "ownership", label: "Ownership" },
+];
+
 export function ManageView() {
   const { status, account, refresh, connectEpoch } = useArchWallet();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const nameParam = searchParams.get("name");
   const [name, setName] = useState(nameParam ?? "");
+  const [activePane, setActivePane] = useState<ManagePane>("identity");
   const [transferTo, setTransferTo] = useState("");
   const [listPrice, setListPrice] = useState("");
   const [listCurrency, setListCurrency] = useState<"Arch" | "Btc">("Arch");
@@ -101,6 +111,7 @@ export function ManageView() {
   const cta = walletStatusCta(status);
   const ready = cta === null;
   const busy = busyAction !== null;
+
   const canonicalName = useMemo(() => {
     if (!name.trim()) return null;
     try {
@@ -109,6 +120,7 @@ export function ManageView() {
       return null;
     }
   }, [name]);
+
   const validTransferAddress = useMemo(() => {
     if (!transferTo.trim()) return false;
     try {
@@ -230,6 +242,14 @@ export function ManageView() {
   }, [profile, canonicalName]);
 
   const groups = useMemo(() => groupProfileRows(rows), [rows]);
+  const identityGroups = useMemo(
+    () => groups.filter((g) => g.id === "priority"),
+    [groups],
+  );
+  const recordGroups = useMemo(
+    () => groups.filter((g) => g.id !== "priority"),
+    [groups],
+  );
 
   async function handleRecovery(action: WalletStatusAction) {
     setError(null);
@@ -258,11 +278,6 @@ export function ManageView() {
   async function run(
     action: string,
     build: (archAddress: string) => Promise<unknown> | unknown,
-    /**
-     * How to tell this mutation landed by reading its own accounts. Without
-     * one the wait falls back to the transaction receipt, which the indexer
-     * cannot serve until it ingests the txid.
-     */
     confirmEffect?: ConfirmEffect,
   ) {
     lastRunRef.current = { action, build, confirmEffect };
@@ -311,9 +326,6 @@ export function ManageView() {
       setError(validation);
       return;
     }
-    // The revision the write is built against is also what proves it landed,
-    // so it is captured here rather than read a second time. Set inside the
-    // builder so a failed read still surfaces through `run`'s error handling.
     let builtAgainstRevision = 0n;
     if (row.kind === "arch-owner") {
       await run(
@@ -381,10 +393,6 @@ export function ManageView() {
     }
   }
 
-  // Every update is authorised by the name's owner, and the account this
-  // page will sign with is not always the one the header shows. Comparing
-  // them here is the difference between a warning before the approval and
-  // a raw "missing required signature" after it.
   const acting = actingArchAddress(account?.archAddress);
   const ownerMismatch =
     profile?.ownerDisplay && acting && !archAddressesEqual(profile.ownerDisplay, acting)
@@ -412,11 +420,36 @@ export function ManageView() {
     notice?.message ?? "No change was made. Review the details or try again.";
 
   return (
-    <section className="page-section page-section-wide">
-      <h1 className="page-title">Manage a name</h1>
-      <p className="page-subtitle">
-        Review where your Arch name points, then update one record at a time.
-      </p>
+    <section className="page-wide settings-page">
+      <nav className="breadcrumb" aria-label="Back navigation">
+        {canonicalName ? (
+          <Link className="breadcrumb-link" to={viewPathForName(canonicalName)}>
+            ← Back to {canonicalName}
+          </Link>
+        ) : (
+          <Link className="breadcrumb-link" to="/names">
+            ← My Names
+          </Link>
+        )}
+      </nav>
+
+      <header className="open-page-header">
+        <div>
+          <h1 className="page-title">
+            {canonicalName ? (
+              <>
+                Manage <span className="mono">{canonicalName}</span>
+              </>
+            ) : (
+              "Manage a name"
+            )}
+          </h1>
+          <p className="page-subtitle">
+            Configure resolution records, marketplace listings, and ownership settings.
+          </p>
+        </div>
+      </header>
+
       {error ? null : (
         <WalletStatusNotice
           status={status}
@@ -425,305 +458,380 @@ export function ManageView() {
           onRun={(next) => void handleRecovery(next)}
         />
       )}
-      <div className="manage-flow">
-        <div className="card manage-section">
-          <div className="step-heading">
-            <span className="step-number" aria-hidden>
-              1
-            </span>
-            <div>
-              <h2 className="section-heading">Choose the name</h2>
-              <p className="section-copy">Enter the name you own and want to update.</p>
-            </div>
-          </div>
-          <div>
-            <label className="input-label" htmlFor="manage-name">
-              Name
+
+      <div className="settings-layout">
+        <aside className="settings-sidebar" aria-label="Manage settings">
+          <div className="settings-name-picker">
+            <label className="hig-section-title" htmlFor="manage-name">
+              Active Name
             </label>
             <input
               id="manage-name"
-              className="input mono"
+              className="input input-compact mono"
               placeholder="alice.arch"
               value={name}
               onChange={(e) => setName(e.target.value)}
               autoComplete="off"
               aria-invalid={Boolean(name.trim()) && !canonicalName}
-              aria-describedby="manage-name-help"
             />
-            <p className="field-help" id="manage-name-help">
-              {name.trim() && !canonicalName
-                ? "Enter a valid name with or without .arch."
-                : "You can enter the name with or without .arch."}
-            </p>
             {canonicalName ? (
-              <div className="identity-preview" aria-label={`Identity preview for ${canonicalName}`}>
-                <span className="identity-avatar" aria-hidden>
-                  {canonicalName.slice(0, 1).toUpperCase()}
-                </span>
-                <div className="identity-preview-content">
-                  <strong className="identity-preview-name">{canonicalName}</strong>
-                  <span className="identity-preview-meta">
-                    {profileLoading
-                      ? "Loading resolution profile…"
-                      : profile?.ownerDisplay
-                        ? `Owner ${profile.ownerDisplay}`
-                        : "Arch testnet identity"}
-                  </span>
-                </div>
-              </div>
-            ) : null}
-            {profileError ? (
-              <StatusNotice tone="warning" title="Name not ready" message={profileError} />
-            ) : null}
-          </div>
-        </div>
-
-        {profile ? (
-          <div className="card records-card">
-            {ownerMismatch ? (
-              <StatusNotice
-                tone="warning"
-                title="A different account owns this name"
-                message={
-                  `${canonicalName} is owned by ${shortArchAddress(ownerMismatch.owner)}, but ` +
-                  `Arch Wallet is signing as ${shortArchAddress(ownerMismatch.acting)}. Only the ` +
-                  `owner can change these records, so an update from this account will be ` +
-                  `rejected by the network. Open Arch Wallet and make ` +
-                  `${shortArchAddress(ownerMismatch.owner)} the active account, or use My names ` +
-                  `to manage a name that belongs to ${shortArchAddress(ownerMismatch.acting)}.`
-                }
-              />
-            ) : null}
-            <ResolutionSummary rows={rows} />
-            <ProfileRecords
-              key={canonicalName}
-              groups={groups}
-              drafts={drafts}
-              busy={busy}
-              busyAction={busyAction}
-              ready={ready && Boolean(canonicalName)}
-              onDraftChange={setDraft}
-              onSave={(row) => void saveRow(row)}
-              onSetPrimary={() =>
-                void run(
-                  MANAGE_ACTIONS.setPrimary,
-                  (archAddress) =>
-                    ansClient.buildSetPrimary(decodeArchAddress(archAddress), canonicalName!),
-                  primaryNameIs(canonicalName!),
-                )
-              }
-              onClearPrimary={() =>
-                void run(
-                  MANAGE_ACTIONS.clearPrimary,
-                  (archAddress) =>
-                    ansClient.buildClearPrimary(decodeArchAddress(archAddress)),
-                  primaryNameCleared(),
-                )
-              }
-              onUseConnectedWallet={(row) => void saveRow(row)}
-            />
-          </div>
-        ) : null}
-
-        <div className="card manage-section">
-          <h2 className="section-heading">List for sale</h2>
-          <p className="section-copy">
-            Fixed-price listing in ARCH or aBTC (Arch Bitcoin). An active listing blocks
-            transfers until you cancel or someone buys.
-          </p>
-          {activeListing ? (
-            <>
-              <StatusNotice
-                tone="info"
-                title="Listed"
-                message={formatQuoteAmount(activeListing.price, activeListing.currency)}
-              />
-              <button
-                className="btn btn-secondary"
-                disabled={busy || !ready || !canonicalName}
-                onClick={() =>
-                  void run(
-                    MANAGE_ACTIONS.cancelListing,
-                    (archAddress) =>
-                      ansClient.buildCancelListing(
-                        decodeArchAddress(archAddress),
-                        canonicalName!,
-                      ),
-                    async () => (await ansClient.fetchListing(canonicalName!)) == null,
-                  )
-                }
-              >
-                {busyAction === MANAGE_ACTIONS.cancelListing
-                  ? "Waiting for approval…"
-                  : "Cancel listing"}
-              </button>
-            </>
-          ) : (
-            <>
-              <QuoteAmountSelector
-                amount={listPrice}
-                currency={allowedQuoteCurrencies().includes(listCurrency) ? listCurrency : "Arch"}
-                allowedCurrencies={allowedQuoteCurrencies()}
-                label="Listing price"
-                onAmountChange={setListPrice}
-                onCurrencyChange={setListCurrency}
-              />
-              <button
-                className="btn btn-primary"
-                disabled={
-                  busy ||
-                  !ready ||
-                  !canonicalName ||
-                  (parseQuoteAmount(
-                    listPrice,
-                    allowedQuoteCurrencies().includes(listCurrency) ? listCurrency : "Arch",
-                  ) ?? 0n) <= 0n
-                }
-                onClick={() => {
-                  const currency = allowedQuoteCurrencies().includes(listCurrency)
-                    ? listCurrency
-                    : "Arch";
-                  const price = parseQuoteAmount(listPrice, currency);
-                  if (price === null || price <= 0n) return;
-                  void run(
-                    MANAGE_ACTIONS.list,
-                    (archAddress) =>
-                      ansClient.buildListName(
-                        decodeArchAddress(archAddress),
-                        canonicalName!,
-                        currency,
-                        price,
-                      ),
-                    async () => {
-                      const listing = await ansClient.fetchListing(canonicalName!);
-                      return (
-                        !!listing &&
-                        listing.currency === currency &&
-                        listing.price === price
-                      );
-                    },
-                  );
-                }}
-              >
-                {busyAction === MANAGE_ACTIONS.list ? "Waiting for approval…" : "List for sale"}
-              </button>
-            </>
-          )}
-        </div>
-
-        <details className="card manage-section danger-zone">
-          <summary className="danger-zone-summary">
-            <span className="step-number" aria-hidden>
-              2
-            </span>
-            <div>
-              <h2 className="section-heading">Transfer ownership</h2>
-              <p className="section-copy">
-                Irreversible. Move this name to another Arch account — expand only when you need it.
+              <p className="settings-name-meta mono">
+                {profileLoading
+                  ? "Loading…"
+                  : profile?.ownerDisplay
+                    ? `Owner ${shortArchAddress(profile.ownerDisplay)}`
+                    : "Not loaded"}
               </p>
-            </div>
-          </summary>
-          <div className="danger-zone-body">
+            ) : null}
+          </div>
+
+          <nav className="settings-nav" aria-label="Settings sections">
+            {SETTINGS_PANES.map((pane) => (
+              <button
+                key={pane.id}
+                type="button"
+                className={`settings-nav-item${activePane === pane.id ? " is-active" : ""}`}
+                aria-current={activePane === pane.id ? "page" : undefined}
+                onClick={() => setActivePane(pane.id)}
+              >
+                {pane.label}
+              </button>
+            ))}
+          </nav>
+        </aside>
+
+        <div className="settings-detail">
+          {profileError ? (
+            <StatusNotice tone="warning" title="Name not ready" message={profileError} />
+          ) : null}
+
+          {ownerMismatch ? (
             <StatusNotice
               tone="warning"
-              title="This action is irreversible"
-              message="The new owner must republish records. Your existing primary-name link will no longer be valid."
+              title="A different account owns this name"
+              message={
+                `${canonicalName} is owned by ${shortArchAddress(ownerMismatch.owner)}, ` +
+                `but your wallet is signing as ${shortArchAddress(ownerMismatch.acting)}. ` +
+                `Switch active accounts in your wallet to update this name.`
+              }
             />
-            <div>
-              <label className="input-label" htmlFor="transfer-owner">
-                New owner wallet address
-              </label>
-              <input
-                id="transfer-owner"
-                className="input mono"
-                placeholder="Arch address (base58 or hex)"
-                value={transferTo}
-                onChange={(e) => setTransferTo(e.target.value)}
-                autoComplete="off"
-                aria-invalid={Boolean(transferTo.trim()) && !validTransferAddress}
-                aria-describedby="transfer-owner-help"
-              />
-              <p className="field-help mono" id="transfer-owner-help">
-                {transferTo.trim() && !validTransferAddress
-                  ? "Enter a valid 32-byte Arch account address."
-                  : transferTo || "The full destination will be shown again before approval."}
-              </p>
-            </div>
-            <button
-              className="btn btn-full btn-danger"
-              disabled={busy || !ready || !canonicalName || !validTransferAddress}
-              onClick={() => {
-                if (
-                  !window.confirm(
-                    `Transfer ${canonicalName} to ${transferTo}? This cannot be undone.`,
-                  )
-                ) {
-                  return;
-                }
-                void run(
-                  MANAGE_ACTIONS.transfer,
-                  (archAddress) =>
-                    ansClient.buildTransfer(
-                      decodeArchAddress(archAddress),
-                      canonicalName!,
-                      decodeArchAddress(transferTo),
-                    ),
-                  nameOwnedBy(canonicalName!, transferTo),
-                );
-              }}
-            >
-              {busyAction === MANAGE_ACTIONS.transfer ? "Waiting for approval…" : "Transfer name"}
-            </button>
-          </div>
-        </details>
-      </div>
+          ) : null}
 
-      {txid ? (
-        <div className="notice notice-success manage-feedback" role="status" aria-live="polite">
-          <div className="notice-body">
-            <p className="notice-title">
-              {unconfirmed ? "Submitted — not confirmed yet" : "Transaction submitted"}
-            </p>
-            <p className="notice-message">
-              {unconfirmed
-                ? pendingConfirmationMessage("update")
-                : "Your update is being processed."}{" "}
-              View on Explorer: <ExplorerLink kind="tx" value={txid} className="mono" />
-            </p>
-          </div>
+          {!canonicalName ? (
+            <div className="open-empty-state open-empty-state-left">
+              <p className="open-empty-title">Select a .arch name to manage</p>
+              <p className="open-empty-copy">
+                Enter a name you own in the sidebar, or open one from My Names.
+              </p>
+              <Link className="btn btn-secondary btn-small" to="/names">
+                Open My Names
+              </Link>
+            </div>
+          ) : null}
+
+          {canonicalName && activePane === "identity" ? (
+            <div className="settings-pane-stack">
+              {profile ? (
+                <>
+                  <ResolutionSummary rows={rows} />
+                  <ProfileRecords
+                    key={`${canonicalName}-identity`}
+                    groups={identityGroups}
+                    drafts={drafts}
+                    busy={busy}
+                    busyAction={busyAction}
+                    ready={ready && Boolean(canonicalName)}
+                    onDraftChange={setDraft}
+                    onSave={(row) => void saveRow(row)}
+                    onSetPrimary={() =>
+                      void run(
+                        MANAGE_ACTIONS.setPrimary,
+                        (archAddress) =>
+                          ansClient.buildSetPrimary(decodeArchAddress(archAddress), canonicalName!),
+                        primaryNameIs(canonicalName!),
+                      )
+                    }
+                    onClearPrimary={() =>
+                      void run(
+                        MANAGE_ACTIONS.clearPrimary,
+                        (archAddress) =>
+                          ansClient.buildClearPrimary(decodeArchAddress(archAddress)),
+                        primaryNameCleared(),
+                      )
+                    }
+                    onUseConnectedWallet={(row) => void saveRow(row)}
+                  />
+                </>
+              ) : profileLoading ? (
+                <p className="open-loading-text">Loading identity profile…</p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {canonicalName && activePane === "records" ? (
+            <div className="settings-pane-stack">
+              {profile ? (
+                <ProfileRecords
+                  key={`${canonicalName}-records`}
+                  groups={recordGroups}
+                  drafts={drafts}
+                  busy={busy}
+                  busyAction={busyAction}
+                  ready={ready && Boolean(canonicalName)}
+                  onDraftChange={setDraft}
+                  onSave={(row) => void saveRow(row)}
+                  onSetPrimary={() =>
+                    void run(
+                      MANAGE_ACTIONS.setPrimary,
+                      (archAddress) =>
+                        ansClient.buildSetPrimary(decodeArchAddress(archAddress), canonicalName!),
+                      primaryNameIs(canonicalName!),
+                    )
+                  }
+                  onClearPrimary={() =>
+                    void run(
+                      MANAGE_ACTIONS.clearPrimary,
+                      (archAddress) =>
+                        ansClient.buildClearPrimary(decodeArchAddress(archAddress)),
+                      primaryNameCleared(),
+                    )
+                  }
+                  onUseConnectedWallet={(row) => void saveRow(row)}
+                />
+              ) : profileLoading ? (
+                <p className="open-loading-text">Loading records…</p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {canonicalName && activePane === "marketplace" ? (
+            <section className="hig-section">
+              <div className="hig-section-header">
+                <h2 className="hig-section-title">Marketplace Listing</h2>
+              </div>
+              <div className="hig-group">
+                {activeListing ? (
+                  <>
+                    <div className="hig-kv-row">
+                      <span className="hig-kv-label">Status</span>
+                      <span className="hig-kv-value">
+                        <span className="status-dot status-dot-success" aria-hidden="true" />
+                        <span className="hig-kv-text">Active listing</span>
+                      </span>
+                    </div>
+                    <div className="hig-kv-row">
+                      <span className="hig-kv-label">Asking price</span>
+                      <span className="hig-kv-value">
+                        <span className="mono hig-kv-strong">
+                          {formatQuoteAmount(activeListing.price, activeListing.currency)}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="hig-group-footer">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={busy || !ready || !canonicalName}
+                        onClick={() =>
+                          void run(
+                            MANAGE_ACTIONS.cancelListing,
+                            (archAddress) =>
+                              ansClient.buildCancelListing(
+                                decodeArchAddress(archAddress),
+                                canonicalName!,
+                              ),
+                            async () => (await ansClient.fetchListing(canonicalName!)) == null,
+                          )
+                        }
+                      >
+                        {busyAction === MANAGE_ACTIONS.cancelListing
+                          ? "Waiting for approval…"
+                          : "Cancel listing"}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <QuoteAmountSelector
+                      amount={listPrice}
+                      currency={
+                        allowedQuoteCurrencies().includes(listCurrency) ? listCurrency : "Arch"
+                      }
+                      allowedCurrencies={allowedQuoteCurrencies()}
+                      label="Listing price"
+                      onAmountChange={setListPrice}
+                      onCurrencyChange={setListCurrency}
+                    />
+                    <div className="hig-group-footer">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={
+                          busy ||
+                          !ready ||
+                          !canonicalName ||
+                          (parseQuoteAmount(
+                            listPrice,
+                            allowedQuoteCurrencies().includes(listCurrency)
+                              ? listCurrency
+                              : "Arch",
+                          ) ?? 0n) <= 0n
+                        }
+                        onClick={() => {
+                          const currency = allowedQuoteCurrencies().includes(listCurrency)
+                            ? listCurrency
+                            : "Arch";
+                          const price = parseQuoteAmount(listPrice, currency);
+                          if (price === null || price <= 0n) return;
+                          void run(
+                            MANAGE_ACTIONS.list,
+                            (archAddress) =>
+                              ansClient.buildListName(
+                                decodeArchAddress(archAddress),
+                                canonicalName!,
+                                currency,
+                                price,
+                              ),
+                            async () => {
+                              const listing = await ansClient.fetchListing(canonicalName!);
+                              return (
+                                !!listing &&
+                                listing.currency === currency &&
+                                listing.price === price
+                              );
+                            },
+                          );
+                        }}
+                      >
+                        {busyAction === MANAGE_ACTIONS.list
+                          ? "Waiting for approval…"
+                          : "List for sale"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+              <p className="hig-section-caption">
+                Fixed-price listings settle on-chain. While listed, transfers are locked until you cancel or the name sells.
+              </p>
+            </section>
+          ) : null}
+
+          {canonicalName && activePane === "ownership" ? (
+            <section className="hig-section">
+              <div className="hig-section-header">
+                <h2 className="hig-section-title">Transfer Ownership</h2>
+              </div>
+              <div className="hig-group">
+                <div className="hig-form-row">
+                  <label className="hig-kv-label" htmlFor="transfer-owner">
+                    New owner address
+                  </label>
+                  <div className="hig-form-control">
+                    <input
+                      id="transfer-owner"
+                      className="input mono"
+                      placeholder="Arch address (base58 or hex)"
+                      value={transferTo}
+                      onChange={(e) => setTransferTo(e.target.value)}
+                      autoComplete="off"
+                      aria-invalid={Boolean(transferTo.trim()) && !validTransferAddress}
+                      aria-describedby="transfer-owner-help"
+                    />
+                    <p className="field-help mono" id="transfer-owner-help">
+                      {transferTo.trim() && !validTransferAddress
+                        ? "Enter a valid 32-byte Arch account address."
+                        : transferTo || "Full destination is confirmed in your wallet before signing."}
+                    </p>
+                  </div>
+                </div>
+                <div className="hig-group-footer">
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={busy || !ready || !canonicalName || !validTransferAddress}
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          `Transfer ${canonicalName} to ${transferTo}? This cannot be undone.`,
+                        )
+                      ) {
+                        return;
+                      }
+                      void run(
+                        MANAGE_ACTIONS.transfer,
+                        (archAddress) =>
+                          ansClient.buildTransfer(
+                            decodeArchAddress(archAddress),
+                            canonicalName!,
+                            decodeArchAddress(transferTo),
+                          ),
+                        nameOwnedBy(canonicalName!, transferTo),
+                      );
+                    }}
+                  >
+                    {busyAction === MANAGE_ACTIONS.transfer
+                      ? "Waiting for approval…"
+                      : "Transfer ownership"}
+                  </button>
+                </div>
+              </div>
+              <p className="hig-section-caption is-danger">
+                Irreversible. The recipient must republish resolution records and your existing primary-name link will stop resolving.
+              </p>
+            </section>
+          ) : null}
+
+          {txid ? (
+            <StatusNotice
+              tone="success"
+              title={unconfirmed ? "Submitted — awaiting confirmation" : "Transaction submitted"}
+              message={
+                unconfirmed
+                  ? pendingConfirmationMessage("update")
+                  : "Your update has been submitted to Arch Network."
+              }
+              metadata={
+                <>
+                  Explorer: <ExplorerLink kind="tx" value={txid} className="mono" />
+                </>
+              }
+            />
+          ) : null}
+
+          {approval ? (
+            <StatusNotice tone="info" title={approval.title} message={approval.message} />
+          ) : null}
+          {confirming ? (
+            <StatusNotice tone="info" title={confirming.title} message={confirming.message} />
+          ) : null}
+          {statusInfo && !error ? (
+            <StatusNotice tone="info" title="Ready to continue" message={statusInfo} />
+          ) : null}
+          {error ? (
+            <StatusNotice
+              tone="error"
+              title={errorTitle}
+              message={errorMessage}
+              detail={error}
+              detailOpen={!notice}
+              action={
+                notice?.action ? (
+                  <WalletRecoveryActions
+                    action={notice.action}
+                    label={notice.actionLabel}
+                    secondaryAction={notice.secondaryAction}
+                    secondaryLabel={notice.secondaryActionLabel}
+                    working={recovery.working}
+                    disabled={busy}
+                    onRun={(next) => void handleRecovery(next)}
+                  />
+                ) : undefined
+              }
+            />
+          ) : null}
         </div>
-      ) : null}
-      {approval ? (
-        <StatusNotice tone="info" title={approval.title} message={approval.message} />
-      ) : null}
-      {confirming ? (
-        <StatusNotice tone="info" title={confirming.title} message={confirming.message} />
-      ) : null}
-      {statusInfo && !error ? (
-        <StatusNotice tone="info" title="Ready to continue" message={statusInfo} />
-      ) : null}
-      {error ? (
-        <StatusNotice
-          tone="error"
-          title={errorTitle}
-          message={errorMessage}
-          detail={error}
-          detailOpen={!notice}
-          action={
-            notice?.action ? (
-              <WalletRecoveryActions
-                action={notice.action}
-                label={notice.actionLabel}
-                secondaryAction={notice.secondaryAction}
-                secondaryLabel={notice.secondaryActionLabel}
-                working={recovery.working}
-                disabled={busy}
-                onRun={(next) => void handleRecovery(next)}
-              />
-            ) : undefined
-          }
-        />
-      ) : null}
+      </div>
     </section>
   );
 }

@@ -12,6 +12,11 @@ import { StatusNotice } from "../components/StatusNotice";
 import { ansClient } from "../lib/ans";
 import { shortArchAddress } from "../lib/arch-identity";
 import {
+  getActiveNetwork,
+  getActiveRegistryStatus,
+  setActiveNetwork,
+} from "../lib/network";
+import {
   EMPTY_REGISTRY_TIMELINE,
   fetchRegistryTimeline,
   orderNamesByRegistration,
@@ -41,10 +46,6 @@ const AGE_UNITS: Array<[label: string, ms: number]> = [
   ["m", 60_000],
 ];
 
-/**
- * Count for the card badge. It used to show the number of rows, which capped at
- * RECENT_LIMIT and read as the size of the whole registry.
- */
 function formatRegisteredCount(shown: number, total: number | null): string {
   if (total === null) return `${shown} ${shown === 1 ? "name" : "names"}`;
   const label = total === 1 ? "name" : "names";
@@ -52,7 +53,6 @@ function formatRegisteredCount(shown: number, total: number | null): string {
   return `${total.toLocaleString()} ${label}`;
 }
 
-/** Compact age, e.g. "3h ago". Empty when the registration time is unknown. */
 function formatAge(at: number | null): string {
   if (at === null) return "";
   const elapsed = Date.now() - at;
@@ -74,23 +74,26 @@ export function SearchView() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [recent, setRecent] = useState<RecentName[]>([]);
-  /** Every registered name, not just the rows shown. */
   const [totalNames, setTotalNames] = useState<number | null>(null);
   const [recentLoading, setRecentLoading] = useState(true);
   const [recentError, setRecentError] = useState<string | null>(null);
+  const network = getActiveNetwork();
+  const registryStatus = getActiveRegistryStatus(network);
 
   useEffect(() => {
+    if (!registryStatus.deployed) {
+      setRecent([]);
+      setTotalNames(0);
+      setRecentLoading(false);
+      setRecentError(null);
+      return;
+    }
     let cancelled = false;
     let first = true;
 
-    // Order comes from the Explorer, not the accounts: the program stamps
-    // `registered_at_slot: 0`, so on-chain ordering degenerates to a name
-    // tie-break and new registrations never reach the top. A missing feed only
-    // costs ordering, so it falls back to the on-chain list.
     async function load() {
       const isFirst = first;
       first = false;
-      // A background tab does not need a full program scan every interval.
       if (!isFirst && document.hidden) return;
       if (isFirst) {
         setRecentLoading(true);
@@ -113,7 +116,6 @@ export function SearchView() {
         setTotalNames(rows.length);
         setRecentError(null);
       } catch (err) {
-        // A failed refresh must not replace a list already on screen.
         if (cancelled || !isFirst) return;
         setRecentError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -180,148 +182,206 @@ export function SearchView() {
     }
   }
 
-  return (
-    <section className="page-section page-section-wide discover-page">
-      <div className="hero">
-        <h1 className="page-title hero-title">Arch ID</h1>
-        <p className="page-subtitle hero-copy">
-          Search the registry, claim a .arch name, and point it at your Arch address.
-        </p>
-      </div>
-      <form className="card search-form" onSubmit={(e) => void onSearch(e)}>
-        <label className="input-label" htmlFor="name">Name</label>
-        <div className="search-controls">
-          <input
-            id="name"
-            className="input mono"
-            placeholder="alice or alice.arch"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoComplete="off"
-            aria-describedby="search-help"
-          />
-          <button className="btn btn-primary search-button" disabled={loading || !query.trim()}>
-            {loading ? "Searching…" : "Search"}
-          </button>
-        </div>
-        <p className="field-help" id="search-help">No wallet connection required.</p>
-      </form>
-      {status ? (
-        <StatusNotice
-          tone="success"
-          title={availableName ? `${availableName} is available` : "Name registered"}
-          message={
-            availableName
-              ? "Free on testnet. Yours permanently. A wallet approval is required to create your identity."
-              : status
-          }
-          metadata={
-            owner ? (
-              <>
-                Owner: <ExplorerLink kind="account" value={owner} truncate={false} />
-                {extraRecords.length > 0 ? (
-                  <div className="search-records">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-compact"
-                      onClick={() => setShowMore((v) => !v)}
-                    >
-                      {showMore ? "Hide records" : `More records (${extraRecords.length})`}
-                    </button>
-                    {showMore ? (
-                      <ReadOnlyRecordGroups records={extraRecords} />
-                    ) : null}
-                    {canonical ? (
-                      <Link className="btn btn-secondary btn-compact" to={viewPathForName(canonical)}>
-                        View {canonical}
-                      </Link>
-                    ) : null}
-                  </div>
-                ) : canonical ? (
-                  <div className="search-records">
-                    <Link className="btn btn-secondary btn-compact" to={viewPathForName(canonical)}>
-                      View {canonical}
-                    </Link>
-                  </div>
-                ) : null}
-              </>
-            ) : undefined
-          }
-          action={
-            availableName ? (
-              <Link
-                className="btn btn-primary btn-full"
-                to={registerPathForLabel(availableName)}
-              >
-                Register {availableName}
-              </Link>
-            ) : undefined
-          }
-        />
-      ) : null}
-      {error ? (
-        <StatusNotice
-          tone="error"
-          title="Search failed"
-          message="The name could not be checked. Try again in a moment."
-          detail={error}
-        />
-      ) : null}
+  const resultName = availableName ?? canonical;
 
-      <div className="card recent-names" aria-live="polite">
-        <div className="recent-names-header">
-          <div>
-            <h2 className="card-title">Latest registrations</h2>
+  return (
+    <section className="spotlight-page">
+      <div className="spotlight-hero">
+        <h1 className="spotlight-title">Claim your .arch identity</h1>
+        <p className="spotlight-subtitle">
+          Search the Arch registry, register a permanent name, and map your on-chain addresses.
+        </p>
+
+        <form className="spotlight-form" onSubmit={(e) => void onSearch(e)}>
+          <label className="sr-only" htmlFor="name">Search .arch name</label>
+          <div className="spotlight-field">
+            <svg
+              className="spotlight-icon"
+              viewBox="0 0 20 20"
+              width="18"
+              height="18"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="8.75" cy="8.75" r="5.75" />
+              <path d="m13 13 4 4" />
+            </svg>
+            <input
+              id="name"
+              className="spotlight-input mono"
+              placeholder="alice"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby="search-help"
+            />
+            <span className="spotlight-suffix mono" aria-hidden="true">.arch</span>
+            <button
+              type="submit"
+              className="btn btn-primary spotlight-submit"
+              disabled={loading || !query.trim()}
+            >
+              {loading ? "Checking…" : "Search"}
+            </button>
           </div>
-          <div className="recent-names-actions">
+          <p className="spotlight-caption" id="search-help">
+            No wallet required to check availability.
+          </p>
+        </form>
+
+        {status && resultName ? (
+          <div className="spotlight-result hig-group" role="status" aria-live="polite">
+            <div className="spotlight-result-row">
+              <div className="spotlight-result-main">
+                <span className="spotlight-result-name mono">{resultName}</span>
+                <span className="spotlight-result-meta">
+                  <span
+                    className={`status-dot ${availableName ? "status-dot-success" : "status-dot-active"}`}
+                    aria-hidden="true"
+                  />
+                  {availableName ? (
+                    <span>
+                      Available · {network === "testnet" ? "Free on testnet, permanent" : "Permanent ownership"}
+                    </span>
+                  ) : (
+                    <span>
+                      Registered
+                      {owner ? (
+                        <>
+                          {" · Owner "}
+                          <ExplorerLink
+                            kind="account"
+                            value={owner}
+                            className="mono"
+                          />
+                        </>
+                      ) : null}
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              <div className="spotlight-result-actions">
+                {!availableName && extraRecords.length > 0 ? (
+                  <button
+                    type="button"
+                    className="inline-action-btn"
+                    onClick={() => setShowMore((v) => !v)}
+                    aria-expanded={showMore}
+                  >
+                    {showMore ? "Hide records" : `Records (${extraRecords.length})`}
+                  </button>
+                ) : null}
+                {availableName ? (
+                  <Link
+                    className="btn btn-primary btn-small"
+                    to={registerPathForLabel(availableName)}
+                  >
+                    Register
+                  </Link>
+                ) : canonical ? (
+                  <Link
+                    className="btn btn-secondary btn-small"
+                    to={viewPathForName(canonical)}
+                  >
+                    View
+                  </Link>
+                ) : null}
+              </div>
+            </div>
+
+            {showMore && extraRecords.length > 0 ? (
+              <div className="spotlight-result-records">
+                <ReadOnlyRecordGroups records={extraRecords} flat />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="spotlight-error">
+            <StatusNotice
+              tone="error"
+              title="Search failed"
+              message="The name could not be checked right now."
+              detail={error}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      <section className="hig-section spotlight-recent" aria-live="polite">
+        <div className="hig-section-header">
+          <h2 className="hig-section-title">Latest Registrations</h2>
+          <div className="hig-section-right">
             {!recentLoading && !recentError ? (
               <span
-                className="count-badge"
+                className="hig-section-meta mono"
                 title={
                   totalNames === null
                     ? undefined
-                    : `${totalNames.toLocaleString()} .arch ${totalNames === 1 ? "name" : "names"} registered on testnet`
+                    : `${totalNames.toLocaleString()} .arch ${totalNames === 1 ? "name" : "names"} registered`
                 }
               >
                 {formatRegisteredCount(recent.length, totalNames)}
               </span>
             ) : null}
-            {!recentLoading && !recentError ? (
-              <Link className="btn btn-secondary btn-compact" to="/explore">
-                Browse marketplace
-              </Link>
-            ) : null}
+            <Link className="inline-link" to="/explore">
+              Explore all →
+            </Link>
           </div>
         </div>
-        {recentLoading ? (
-          <p className="recent-names-status">Loading recent names…</p>
-        ) : recentError ? (
-          <p className="recent-names-status">Could not load recent names right now.</p>
-        ) : recent.length === 0 ? (
-          <p className="recent-names-status">No names registered yet. Be the first.</p>
-        ) : (
-          <ul className="recent-names-list">
-            {recent.map((entry) => (
-              <li key={entry.name} className="recent-name-row">
-                <Link className="recent-name-link mono" to={viewPathForName(entry.name)}>
-                  {entry.name}
-                </Link>
-                {entry.registeredAt !== null ? (
-                  <time
-                    className="recent-name-age"
-                    dateTime={new Date(entry.registeredAt).toISOString()}
-                  >
-                    {formatAge(entry.registeredAt)}
-                  </time>
-                ) : null}
-                <span className="recent-name-owner mono" title={entry.ownerDisplay}>
-                  {shortArchAddress(entry.ownerDisplay)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+
+        <div className="hig-group">
+          {!registryStatus.deployed ? (
+            <p className="hig-empty-row">
+              Mainnet registry deployment is pending.{" "}
+              <button
+                type="button"
+                className="inline-link-btn"
+                onClick={() => setActiveNetwork("testnet")}
+              >
+                Switch to Testnet →
+              </button>
+            </p>
+          ) : recentLoading ? (
+            <p className="hig-empty-row">Loading recent registrations…</p>
+          ) : recentError ? (
+            <p className="hig-empty-row">Recent registrations are temporarily unavailable.</p>
+          ) : recent.length === 0 ? (
+            <p className="hig-empty-row">No names registered yet.</p>
+          ) : (
+            <ul className="hig-list">
+              {recent.map((entry) => (
+                <li key={entry.name} className="hig-list-item">
+                  <Link className="recent-row-link" to={viewPathForName(entry.name)}>
+                    <span className="recent-row-name mono">{entry.name}</span>
+                    <span className="recent-row-right">
+                      {entry.registeredAt !== null ? (
+                        <time
+                          className="recent-row-age"
+                          dateTime={new Date(entry.registeredAt).toISOString()}
+                        >
+                          {formatAge(entry.registeredAt)}
+                        </time>
+                      ) : null}
+                      <span className="recent-row-owner mono" title={entry.ownerDisplay}>
+                        {shortArchAddress(entry.ownerDisplay)}
+                      </span>
+                      <span className="row-chevron" aria-hidden="true">›</span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
     </section>
   );
 }

@@ -40,7 +40,7 @@ function RecordValue({ row }: { row: ProfileRecordRow }) {
       <ExplorerLink
         kind="account"
         value={row.currentDisplay}
-        truncate={false}
+        truncate={{ head: 10, tail: 8 }}
         className="record-value-link mono"
       />
     );
@@ -80,43 +80,49 @@ function RecordEditor({
 
   return (
     <div className="record-editor">
-      <label className="input-label" htmlFor={`record-${row.id}`}>
+      <label className="sr-only" htmlFor={`record-${row.id}`}>
         {row.label} value
       </label>
-      <input
-        ref={inputRef}
-        id={`record-${row.id}`}
-        className="input mono"
-        placeholder={row.placeholder}
-        value={draft}
-        disabled={busy}
-        onChange={(event) => onDraftChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onCancel();
-        }}
-        autoComplete="off"
-        aria-invalid={invalid}
-        aria-describedby={`record-${row.id}-help`}
-      />
+      <div className="record-editor-line">
+        <input
+          ref={inputRef}
+          id={`record-${row.id}`}
+          className="input mono"
+          placeholder={row.placeholder}
+          value={draft}
+          disabled={busy}
+          onChange={(event) => onDraftChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") onCancel();
+            if (event.key === "Enter" && !busy && ready && draft.trim() && !invalid) {
+              event.preventDefault();
+              onSave();
+            }
+          }}
+          autoComplete="off"
+          aria-invalid={invalid}
+          aria-describedby={`record-${row.id}-help`}
+        />
+        <div className="record-editor-actions">
+          <button type="button" className="btn btn-secondary btn-small" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-small"
+            disabled={busy || !ready || !draft.trim() || invalid}
+            onClick={onSave}
+          >
+            Save
+          </button>
+        </div>
+      </div>
       <p
         id={`record-${row.id}-help`}
         className={`field-help${invalid ? " record-validation" : ""}`}
       >
         {validation ?? row.description}
       </p>
-      <div className="record-editor-actions">
-        <button type="button" className="btn btn-secondary btn-small" onClick={onCancel}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary btn-small"
-          disabled={busy || !ready || !draft.trim() || invalid}
-          onClick={onSave}
-        >
-          Save
-        </button>
-      </div>
     </div>
   );
 }
@@ -154,68 +160,73 @@ function RecordRow({
   return (
     <div className={`profile-record${open ? " profile-record-open" : ""}`}>
       <div className="profile-record-main">
-        <RecordIcon recordId={row.textKey ?? row.id} />
-        <div className="profile-record-copy">
-          <div className="profile-record-title">
-            <h4>{row.label}</h4>
-            {saving || row.published ? (
-              <span className={`record-state${saving ? " record-state-saving" : ""}`}>
-                {saving ? "Saving" : "Published"}
-              </span>
-            ) : null}
-          </div>
-          <div className="profile-record-value">
-            <RecordValue row={row} />
-            {row.currentDisplay && row.kind !== "primary" ? (
-              <CopyValue value={row.currentDisplay} />
-            ) : null}
+        <div className="profile-record-label-col">
+          <RecordIcon recordId={row.textKey ?? row.id} compact />
+          <div className="profile-record-label-stack">
+            <span className="profile-record-name">
+              {row.label}
+              {saving ? (
+                <span className="record-status-text is-saving">Saving…</span>
+              ) : null}
+            </span>
           </div>
         </div>
-        <div className="profile-record-action">
+
+        <div className="profile-record-value-col">
+          <RecordValue row={row} />
+          {row.currentDisplay && row.kind !== "primary" ? (
+            <CopyValue value={row.currentDisplay} />
+          ) : null}
+        </div>
+
+        <div className="profile-record-action-col">
           {editable ? (
             <button
               type="button"
-              className="record-edit-button"
+              className="inline-action-btn"
               onClick={onToggle}
               aria-expanded={open}
               aria-controls={`record-editor-${row.id}`}
               disabled={busy || !row.writable}
             >
-              {open ? "Close" : row.published ? "Edit" : "Add"}
+              {open ? "Done" : row.published ? "Edit" : "Add"}
             </button>
           ) : null}
           {row.kind === "arch-owner" ? (
             <button
               type="button"
-              className="record-edit-button"
+              className="inline-action-btn"
               disabled={busy || !ready || !row.writable}
               onClick={onUseConnectedWallet}
             >
-              Update
+              Use wallet
             </button>
+          ) : null}
+          {row.kind === "primary" ? (
+            <div className="primary-inline-actions">
+              <button
+                type="button"
+                className="inline-action-btn"
+                disabled={busy || !ready || primarySet}
+                onClick={onSetPrimary}
+              >
+                Set primary
+              </button>
+              {primarySet ? (
+                <button
+                  type="button"
+                  className="inline-action-btn is-muted"
+                  disabled={busy || !ready}
+                  onClick={onClearPrimary}
+                >
+                  Clear
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       </div>
-      {row.kind === "primary" ? (
-        <div className="primary-record-actions">
-          <button
-            type="button"
-            className="btn btn-primary btn-small"
-            disabled={busy || !ready || primarySet}
-            onClick={onSetPrimary}
-          >
-            Set as primary
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-small"
-            disabled={busy || !ready || !primarySet}
-            onClick={onClearPrimary}
-          >
-            Clear primary
-          </button>
-        </div>
-      ) : null}
+
       {open ? (
         <div id={`record-editor-${row.id}`}>
           <RecordEditor
@@ -246,13 +257,18 @@ export function ProfileRecords({
   onUseConnectedWallet,
 }: ProfileRecordsProps) {
   const [openRowId, setOpenRowId] = useState<string | null>(null);
-  const [openGroups, setOpenGroups] = useState(() => new Set<RecordGroupId>(["web"]));
 
   return (
     <div className="profile-record-sections">
-      {groups.map((group) => {
-        const content = (
-          <div className="profile-record-list">
+      {groups.map((group) => (
+        <section key={group.id} className="hig-section">
+          <div className="hig-section-header">
+            <h3 className="hig-section-title">{group.title}</h3>
+            <span className="hig-section-meta mono">
+              {group.publishedCount} of {group.rows.length} set
+            </span>
+          </div>
+          <div className="hig-group">
             {group.rows.map((row) => (
               <RecordRow
                 key={row.id}
@@ -262,9 +278,9 @@ export function ProfileRecords({
                 busy={busy}
                 saving={Boolean(
                   busyAction &&
-                  (busyAction.includes(row.label) ||
-                    (row.kind === "arch-owner" && busyAction.includes("Arch wallet")) ||
-                    (row.kind === "primary" && busyAction.toLowerCase().includes("primary"))),
+                    (busyAction.includes(row.label) ||
+                      (row.kind === "arch-owner" && busyAction.includes("Arch wallet")) ||
+                      (row.kind === "primary" && busyAction.toLowerCase().includes("primary"))),
                 )}
                 ready={ready}
                 onToggle={() => setOpenRowId((current) => nextOpenEditor(current, row.id))}
@@ -276,43 +292,9 @@ export function ProfileRecords({
               />
             ))}
           </div>
-        );
-        const heading = (
-          <div className="record-section-heading">
-            <div>
-              <h3>{group.title}</h3>
-              <p>{group.description}</p>
-            </div>
-            <span>{group.publishedCount} of {group.rows.length} set</span>
-          </div>
-        );
-
-        return group.collapsible ? (
-          <details
-            key={group.id}
-            className="record-section"
-            open={openGroups.has(group.id)}
-            onToggle={(event) => {
-              const open = event.currentTarget.open;
-              setOpenGroups((current) => {
-                if (current.has(group.id) === open) return current;
-                const next = new Set(current);
-                if (open) next.add(group.id);
-                else next.delete(group.id);
-                return next;
-              });
-            }}
-          >
-            <summary>{heading}</summary>
-            {content}
-          </details>
-        ) : (
-          <section key={group.id} className="record-section">
-            {heading}
-            {content}
-          </section>
-        );
-      })}
+          <p className="hig-section-caption">{group.description}</p>
+        </section>
+      ))}
     </div>
   );
 }

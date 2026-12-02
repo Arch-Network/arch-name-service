@@ -5,6 +5,7 @@ import bs58 from "bs58";
 import { StatusNotice } from "../components/StatusNotice";
 import { ansClient } from "../lib/ans";
 import { shortArchAddress } from "../lib/arch-identity";
+import { getActiveRegistryStatus, setActiveNetwork } from "../lib/network";
 import { formatQuoteBaseUnits, quoteSymbol } from "../lib/quote-amount";
 import {
   MARKETPLACE_COLLECTIONS,
@@ -31,7 +32,7 @@ import {
 
 function formatCapacity(registered: number, capacity: number | null): string {
   if (capacity == null) return String(registered);
-  return `${registered.toLocaleString()} / ${capacity.toLocaleString()}`;
+  return `${registered.toLocaleString()}/${capacity.toLocaleString()}`;
 }
 
 function formatListingPrice(entry: MarketplaceEntry): string {
@@ -50,17 +51,17 @@ function PulseColumn({
   rows: MarketplaceEntry[];
 }) {
   return (
-    <div className="explore-pulse-col">
-      <p className="explore-pulse-heading">{title}</p>
+    <div className="pulse-col">
+      <p className="pulse-col-title">{title}</p>
       {rows.length === 0 ? (
-        <p className="explore-pulse-empty">{empty}</p>
+        <p className="pulse-col-empty">{empty}</p>
       ) : (
-        <ul className="explore-pulse-list">
+        <ul className="pulse-col-list">
           {rows.map((entry) => (
             <li key={`${title}-${entry.name}`}>
-              <Link className="explore-pulse-row" to={viewPathForName(entry.name)}>
-                <span className="explore-pulse-name mono">{entry.name}</span>
-                <span className="explore-pulse-price mono">{formatListingPrice(entry)}</span>
+              <Link className="pulse-row" to={viewPathForName(entry.name)}>
+                <span className="pulse-row-name mono">{entry.name}</span>
+                <span className="pulse-row-price mono">{formatListingPrice(entry)}</span>
               </Link>
             </li>
           ))}
@@ -79,16 +80,21 @@ export function ExploreView() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<MarketplaceSort>("price-asc");
   const [listedOnly, setListedOnly] = useState(true);
+  const registryStatus = getActiveRegistryStatus();
 
   useEffect(() => {
+    if (!registryStatus.deployed) {
+      setEntries([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
     void Promise.all([
       ansClient.listNameAccounts(),
       ansClient.listActiveListings(),
-      // Recency lives in the Explorer, not on chain (see registry-activity).
-      // A missing feed only costs ordering, so it must not fail the page.
       fetchRegistryTimeline().catch(() => EMPTY_REGISTRY_TIMELINE),
     ])
       .then(([rows, listings, timeline]) => {
@@ -148,6 +154,10 @@ export function ExploreView() {
     [entries],
   );
 
+  function entryMatches(entry: MarketplaceEntry, id: CollectionId): boolean {
+    return filterMarketplaceEntries([entry], { collectionId: id }).length > 0;
+  }
+
   const collectionFilters = useMemo(
     () =>
       MARKETPLACE_COLLECTIONS.map((collection) => {
@@ -159,10 +169,6 @@ export function ExploreView() {
       }),
     [entries],
   );
-
-  function entryMatches(entry: MarketplaceEntry, id: CollectionId): boolean {
-    return filterMarketplaceEntries([entry], { collectionId: id }).length > 0;
-  }
 
   const visible = useMemo(() => {
     let rows = filterMarketplaceEntries(entries, { collectionId, query });
@@ -181,45 +187,91 @@ export function ExploreView() {
   const resultLabel = loading
     ? "Loading…"
     : listedOnly
-      ? `${visible.length.toLocaleString()} for sale`
+      ? `${visible.length.toLocaleString()} listed`
       : `${visible.length.toLocaleString()} registered`;
 
   const floorArch = globalStats.floors.Arch;
   const floorBtc = globalStats.floors.Btc;
 
   return (
-    <section className="page-section page-section-wide explore-page">
-      <div className="hero explore-hero">
-        <h1 className="page-title hero-title">Marketplace</h1>
-        <p className="page-subtitle hero-copy">
-          Browse .arch names and buy fixed-price listings settled on-chain.
-        </p>
-      </div>
+    <section className="page-wide explore-page">
+      <header className="open-page-header explore-header">
+        <div>
+          <h1 className="page-title">Explore</h1>
+          <p className="page-subtitle">
+            Browse registered .arch names and fixed-price on-chain listings.
+          </p>
+        </div>
 
-      <div className="explore-stats" aria-label="Marketplace overview">
-        <div className="explore-stat">
-          <span className="explore-stat-label">Registered</span>
-          <span className="explore-stat-value mono">
-            {loading ? "…" : globalStats.registered.toLocaleString()}
+        <div className="explore-header-controls">
+          <div className="segmented-control" role="group" aria-label="Availability">
+            <button
+              type="button"
+              className={listedOnly ? "segmented-option is-active" : "segmented-option"}
+              aria-pressed={listedOnly}
+              onClick={() => setListedOnly(true)}
+            >
+              Listed
+            </button>
+            <button
+              type="button"
+              className={!listedOnly ? "segmented-option is-active" : "segmented-option"}
+              aria-pressed={!listedOnly}
+              onClick={() => setListedOnly(false)}
+            >
+              All
+            </button>
+          </div>
+          <input
+            className="input input-compact explore-search-input"
+            placeholder="Filter names or owners"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            autoComplete="off"
+            aria-label="Search names or owners"
+          />
+          <select
+            className="input input-compact explore-sort-select"
+            value={sort}
+            onChange={(e) => setSort(e.target.value as MarketplaceSort)}
+            aria-label="Sort listings"
+          >
+            <option value="price-asc">Price: low to high</option>
+            <option value="price-desc">Price: high to low</option>
+            <option value="listed-recent">Newest listings</option>
+            <option value="recent">Recently registered</option>
+            <option value="name-asc">Name A → Z</option>
+            <option value="name-desc">Name Z → A</option>
+            <option value="length-asc">Shortest first</option>
+            <option value="length-desc">Longest first</option>
+          </select>
+        </div>
+      </header>
+
+      <div className="open-metric-strip" aria-label="Registry overview">
+        <div className="open-metric">
+          <span className="open-metric-label">Registered</span>
+          <span className="open-metric-value mono">
+            {loading ? "—" : globalStats.registered.toLocaleString()}
           </span>
         </div>
-        <div className="explore-stat">
-          <span className="explore-stat-label">Owners</span>
-          <span className="explore-stat-value mono">
-            {loading ? "…" : globalStats.owners.toLocaleString()}
+        <div className="open-metric">
+          <span className="open-metric-label">Owners</span>
+          <span className="open-metric-value mono">
+            {loading ? "—" : globalStats.owners.toLocaleString()}
           </span>
         </div>
-        <div className="explore-stat">
-          <span className="explore-stat-label">Listed</span>
-          <span className="explore-stat-value mono">
-            {loading ? "…" : globalStats.listed.toLocaleString()}
+        <div className="open-metric">
+          <span className="open-metric-label">Listed</span>
+          <span className="open-metric-value mono">
+            {loading ? "—" : globalStats.listed.toLocaleString()}
           </span>
         </div>
-        <div className="explore-stat">
-          <span className="explore-stat-label">Floor</span>
-          <span className="explore-stat-value mono explore-stat-floor">
+        <div className="open-metric">
+          <span className="open-metric-label">Floor</span>
+          <span className="open-metric-value mono">
             {loading
-              ? "…"
+              ? "—"
               : !floorArch && !floorBtc
                 ? "—"
                 : [floorArch, floorBtc]
@@ -233,59 +285,44 @@ export function ExploreView() {
       {error ? (
         <StatusNotice
           tone="error"
-          title="Could not load marketplace"
+          title="Could not load registry"
           message="The name index is temporarily unavailable. Try again in a moment."
           detail={error}
         />
       ) : null}
 
       {!loading && globalStats.listed > 0 ? (
-        <section className="explore-pulse" aria-label="Marketplace highlights">
-          <div className="explore-pulse-grid">
-            <PulseColumn
-              title="Lowest asks"
-              empty="No listings yet."
-              rows={pulse.lowest}
-            />
-            <PulseColumn
-              title="Highest asks"
-              empty="No listings yet."
-              rows={pulse.highest}
-            />
-            <PulseColumn
-              title="Newest listings"
-              empty="No listings yet."
-              rows={pulse.newest}
-            />
+        <section className="hig-section" aria-label="Marketplace highlights">
+          <div className="hig-section-header">
+            <h2 className="hig-section-title">Market Highlights</h2>
+            {pulse.collectionFloors.length > 0 ? (
+              <div className="floor-summary-links" aria-label="Collection floors">
+                {pulse.collectionFloors.map(({ collectionId: id, entry }) => {
+                  const title =
+                    MARKETPLACE_COLLECTIONS.find((c) => c.id === id)?.title ?? id;
+                  return (
+                    <Link
+                      key={id}
+                      className="floor-summary-link"
+                      to={explorePathForCollection(id)}
+                    >
+                      <span>{title}</span>
+                      <span className="mono">{formatListingPrice(entry)}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
-          {pulse.collectionFloors.length > 0 ? (
-            <div className="explore-collection-floors" aria-label="Collection floors">
-              {pulse.collectionFloors.map(({ collectionId: id, entry }) => {
-                const title =
-                  MARKETPLACE_COLLECTIONS.find((c) => c.id === id)?.title ?? id;
-                return (
-                  <Link
-                    key={id}
-                    className="explore-collection-floor"
-                    to={explorePathForCollection(id)}
-                  >
-                    <span className="explore-collection-floor-label">{title} floor</span>
-                    <span className="explore-collection-floor-price mono">
-                      {formatListingPrice(entry)}
-                    </span>
-                  </Link>
-                );
-              })}
-            </div>
-          ) : null}
-          <p className="explore-pulse-note">
-            Live asks from active on-chain listings. Completed sales will appear here once
-            names start trading.
-          </p>
+          <div className="hig-group pulse-group">
+            <PulseColumn title="Lowest asks" empty="No listings" rows={pulse.lowest} />
+            <PulseColumn title="Highest asks" empty="No listings" rows={pulse.highest} />
+            <PulseColumn title="Newest" empty="No listings" rows={pulse.newest} />
+          </div>
         </section>
       ) : null}
 
-      <div className="explore-collections" aria-label="Name collections">
+      <div className="collection-tabs" role="tablist" aria-label="Name collections">
         {collectionFilters.map(({ collection, stats, listed }) => {
           const selected = collection.id === collectionId;
           const count = listedOnly ? listed : stats.registered;
@@ -294,16 +331,16 @@ export function ExploreView() {
             <button
               key={collection.id}
               type="button"
-              className={`explore-collection-filter${selected ? " is-selected" : ""}${empty ? " is-empty" : ""}`}
+              role="tab"
+              className={`collection-tab${selected ? " is-selected" : ""}`}
               onClick={() => selectCollection(collection.id)}
-              aria-pressed={selected}
-              aria-disabled={empty}
+              aria-selected={selected}
               disabled={empty}
             >
-              <span className="explore-collection-title">{collection.title}</span>
-              <span className="explore-collection-count mono">
+              <span>{collection.title}</span>
+              <span className="collection-tab-count mono">
                 {loading
-                  ? "…"
+                  ? "—"
                   : listedOnly
                     ? listed.toLocaleString()
                     : formatCapacity(stats.registered, stats.capacity)}
@@ -313,128 +350,102 @@ export function ExploreView() {
         })}
       </div>
 
-      <div className="explore-browse">
-        <div className="explore-toolbar">
-          <p className="explore-toolbar-count">{resultLabel}</p>
-          <div className="explore-toolbar-controls">
-            <input
-              className="input explore-toolbar-search"
-              placeholder="Search names or owners"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              autoComplete="off"
-              aria-label="Search names or owners"
-            />
-            <select
-              className="input explore-toolbar-sort"
-              value={sort}
-              onChange={(e) => setSort(e.target.value as MarketplaceSort)}
-              aria-label="Sort listings"
-            >
-              <option value="price-asc">Price · low to high</option>
-              <option value="price-desc">Price · high to low</option>
-              <option value="listed-recent">Newest listings</option>
-              <option value="recent">Recently registered</option>
-              <option value="name-asc">Name A → Z</option>
-              <option value="name-desc">Name Z → A</option>
-              <option value="length-asc">Shortest first</option>
-              <option value="length-desc">Longest first</option>
-            </select>
-            <div className="explore-segmented" role="group" aria-label="Availability">
-              <button
-                type="button"
-                className={listedOnly ? "is-active" : undefined}
-                aria-pressed={listedOnly}
-                onClick={() => setListedOnly(true)}
-              >
-                For sale
-              </button>
-              <button
-                type="button"
-                className={!listedOnly ? "is-active" : undefined}
-                aria-pressed={!listedOnly}
-                onClick={() => setListedOnly(false)}
-              >
-                All
-              </button>
-            </div>
-          </div>
+      <section className="hig-section">
+        <div className="hig-section-header">
+          <h2 className="hig-section-title">
+            {MARKETPLACE_COLLECTIONS.find((c) => c.id === collectionId)?.title ?? "Directory"}
+          </h2>
+          <span className="hig-section-meta mono">{resultLabel}</span>
         </div>
 
-        {loading ? (
-          <p className="explore-empty">Scanning on-chain name accounts…</p>
-        ) : visible.length === 0 ? (
-          <p className="explore-empty">
-            {listedOnly
-              ? "No names for sale in this collection."
-              : "No names in this collection yet."}
-            {collectionId !== "all" ? (
-              <>
-                {" "}
-                <Link to={explorePathForCollection("all")}>View all</Link>
-              </>
-            ) : listedOnly ? (
-              <>
-                {" "}
-                <button
-                  type="button"
-                  className="linkish"
-                  onClick={() => setListedOnly(false)}
-                >
-                  Browse all registered
-                </button>
-              </>
-            ) : null}
-          </p>
-        ) : (
-          <>
-            <div className="explore-list-head" aria-hidden="true">
-              <span>Name</span>
-              <span>Length</span>
-              <span>Owner</span>
-              <span className="explore-col-price">Price</span>
-              <span />
-            </div>
-            <ul className="explore-list">
-              {visible.map((entry) => {
-                const href = viewPathForName(entry.name);
-                return (
-                  <li key={entry.name}>
-                    <Link className="explore-name-row" to={href}>
-                      <span className="explore-name-label mono">{entry.name}</span>
-                      <span className="explore-length-badge">{lengthBadge(entry.name)}</span>
-                      <span className="explore-name-owner mono" title={entry.ownerDisplay}>
+        <div className="hig-group">
+          {!registryStatus.deployed ? (
+            <p className="hig-empty-row">
+              Mainnet registry deployment is pending.{" "}
+              <button
+                type="button"
+                className="inline-link-btn"
+                onClick={() => setActiveNetwork("testnet")}
+              >
+                Switch to Testnet →
+              </button>
+            </p>
+          ) : loading ? (
+            <p className="hig-empty-row">Scanning on-chain name accounts…</p>
+          ) : visible.length === 0 ? (
+            <p className="hig-empty-row">
+              {listedOnly
+                ? "No names currently listed in this collection."
+                : "No names in this collection yet."}
+              {collectionId !== "all" ? (
+                <>
+                  {" "}
+                  <Link className="inline-link" to={explorePathForCollection("all")}>
+                    Show all collections
+                  </Link>
+                </>
+              ) : listedOnly ? (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="inline-link-btn"
+                    onClick={() => setListedOnly(false)}
+                  >
+                    Browse all registered
+                  </button>
+                </>
+              ) : null}
+            </p>
+          ) : (
+            <>
+              <div className="directory-head" aria-hidden="true">
+                <span>Name</span>
+                <span>Status</span>
+                <span>Owner</span>
+                <span className="directory-col-price">Price</span>
+                <span />
+              </div>
+              <ul className="hig-list">
+                {visible.map((entry) => (
+                  <li key={entry.name} className="hig-list-item">
+                    <Link className="directory-row" to={viewPathForName(entry.name)}>
+                      <span className="directory-name-cell">
+                        <span className="directory-name mono">{entry.name}</span>
+                        <span className="directory-length">{lengthBadge(entry.name)}</span>
+                      </span>
+                      <span className="directory-status">
+                        <span
+                          className={`status-dot ${entry.listing ? "status-dot-success" : "status-dot-muted"}`}
+                          aria-hidden="true"
+                        />
+                        <span>{entry.listing ? "For sale" : "Registered"}</span>
+                      </span>
+                      <span className="directory-owner mono" title={entry.ownerDisplay}>
                         {shortArchAddress(entry.ownerDisplay)}
                       </span>
-                      {entry.listing ? (
-                        <span className="explore-name-price">
-                          <span className="explore-price-amount mono">
-                            {formatQuoteBaseUnits(entry.listing.price, entry.listing.currency)}
-                          </span>
-                          <span className="explore-price-unit">
-                            {quoteSymbol(entry.listing.currency)}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="explore-name-meta explore-col-price">—</span>
-                      )}
-                      <span className="explore-row-action">
-                        {entry.listing ? "Buy" : "View"}
+                      <span className="directory-price mono">
+                        {entry.listing ? formatListingPrice(entry) : "—"}
+                      </span>
+                      <span className="directory-trailing">
+                        {entry.listing ? (
+                          <span className="directory-buy-hint">Buy</span>
+                        ) : null}
+                        <span className="row-chevron" aria-hidden="true">›</span>
                       </span>
                     </Link>
                   </li>
-                );
-              })}
-            </ul>
-            {listedOnly && visible.length > 0 ? (
-              <p className="explore-footnote">
-                Mixed ARCH / aBTC prices sort by displayed amount until a reference rate is
-                available. Open a name to buy or make an offer.
-              </p>
-            ) : null}
-          </>
-        )}
-      </div>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+        {listedOnly && visible.length > 0 ? (
+          <p className="hig-section-caption">
+            Mixed ARCH and aBTC listings sort by displayed unit amount. Open any name to buy or make an offer.
+          </p>
+        ) : null}
+      </section>
     </section>
   );
 }

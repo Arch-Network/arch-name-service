@@ -28,6 +28,10 @@ import {
   submitWithWindowArch,
 } from "../lib/ans";
 import {
+  getActiveRegistryStatus,
+  setActiveNetwork,
+} from "../lib/network";
+import {
   formatQuoteAmount,
   labelLengthCategory,
   parseDomainProfileTab,
@@ -68,10 +72,6 @@ function extrasFromProfile(profile: LoadedProfile): ExtraRecord[] {
   return extras;
 }
 
-function contactFromProfile(profile: LoadedProfile): ExtraRecord[] {
-  return extrasFromProfile(profile).filter((row) => CONTACT_KEYS.has(row.id));
-}
-
 function addressRecords(extras: ExtraRecord[]): ExtraRecord[] {
   const addressKeys = new Set<string>(
     TEXT_RECORD_CATALOG.filter((s) => s.category === "crypto").map((s) => s.key),
@@ -80,10 +80,9 @@ function addressRecords(extras: ExtraRecord[]): ExtraRecord[] {
   return extras.filter((row) => addressKeys.has(row.id));
 }
 
-function otherRecords(extras: ExtraRecord[]): ExtraRecord[] {
+function profileAndSocialRecords(extras: ExtraRecord[]): ExtraRecord[] {
   const address = new Set(addressRecords(extras).map((r) => r.id));
-  const contact = CONTACT_KEYS;
-  return extras.filter((row) => !address.has(row.id) && !contact.has(row.id));
+  return extras.filter((row) => !address.has(row.id));
 }
 
 function formatActivityTime(iso: string | null): string {
@@ -112,10 +111,10 @@ export function ViewNameView() {
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionTxid, setActionTxid] = useState<string | null>(null);
-  /** Which action produced `actionTxid` / `actionError`, so feedback renders beside its button. */
   const [actionKind, setActionKind] = useState<string | null>(null);
   const [offerPrice, setOfferPrice] = useState("");
   const activeNetwork = getActiveNetwork();
+  const registryStatus = getActiveRegistryStatus(activeNetwork);
   const quoteCurrencies = useMemo(
     () => allowedQuoteCurrencies(activeNetwork),
     [activeNetwork],
@@ -139,11 +138,12 @@ export function ViewNameView() {
   }, [nameParam]);
 
   useEffect(() => {
-    if (!canonicalName) {
+    if (!canonicalName || !registryStatus.deployed) {
       setProfile(null);
       setListing(null);
       setOffers([]);
       setError(null);
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -231,10 +231,13 @@ export function ViewNameView() {
     () => (profile ? extrasFromProfile(profile) : []),
     [profile],
   );
-  const contacts = useMemo(
-    () => (profile ? contactFromProfile(profile) : []),
-    [profile],
+  const addresses = useMemo(() => addressRecords(extras), [extras]);
+  const profileRecords = useMemo(() => profileAndSocialRecords(extras), [extras]);
+  const contactSummary = useMemo(
+    () => extras.filter((r) => CONTACT_KEYS.has(r.id)),
+    [extras],
   );
+
   const ownedByViewer =
     !!profile?.ownerDisplay &&
     !!account?.archAddress &&
@@ -339,14 +342,13 @@ export function ViewNameView() {
       return;
     }
     await withWalletActor(MANAGE_ACTIONS.makeOffer, async (actor) =>
-      submitWithWindowArch(
-        async () =>
-          ansClient.buildMakeOffer(
-            decodeArchAddress(actor),
-            canonicalName,
-            effectiveOfferCurrency,
-            price,
-          ),
+      submitWithWindowArch(async () =>
+        ansClient.buildMakeOffer(
+          decodeArchAddress(actor),
+          canonicalName,
+          effectiveOfferCurrency,
+          price,
+        ),
       ),
     );
   }
@@ -383,114 +385,134 @@ export function ViewNameView() {
     );
   }
 
-  const label = canonicalName
-    ? canonicalName.endsWith(".arch")
-      ? canonicalName.slice(0, -".arch".length)
-      : canonicalName
-    : "";
-
   return (
-    <section className="page-section page-section-wide view-name-page domain-profile">
+    <section className="page-wide inspector-page">
+      <nav className="breadcrumb" aria-label="Back navigation">
+        <Link className="breadcrumb-link" to="/explore">
+          ← Explore
+        </Link>
+      </nav>
+
       {!canonicalName ? (
-        <StatusNotice
-          tone="info"
-          title="No name selected"
-          message="Open a registered name from Discover or Marketplace."
-          action={
-            <Link className="btn btn-primary" to="/explore">
-              Browse marketplace
-            </Link>
-          }
-        />
+        <div className="open-empty-state">
+          <h1 className="open-empty-title">No name selected</h1>
+          <p className="open-empty-copy">
+            Open any registered .arch name from Search or Explore to inspect its records and market status.
+          </p>
+          <Link className="btn btn-primary" to="/explore">
+            Browse Explore
+          </Link>
+        </div>
       ) : null}
 
-      {loading ? <p className="view-name-status">Loading {canonicalName}…</p> : null}
+      {loading ? (
+        <p className="open-loading-text">Loading {canonicalName}…</p>
+      ) : null}
+
+      {!registryStatus.deployed && canonicalName ? (
+        <div className="open-empty-state">
+          <h1 className="inspector-title mono">{canonicalName}</h1>
+          <p className="open-empty-copy">
+            Mainnet registry deployment is pending. Switch to Testnet to inspect live names.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setActiveNetwork("testnet")}
+          >
+            Switch to Testnet
+          </button>
+        </div>
+      ) : null}
 
       {available && canonicalName ? (
-        <StatusNotice
-          tone="success"
-          title={`${canonicalName} is available`}
-          message={
-            activeNetwork === "testnet"
-              ? "Free on testnet. Yours permanently once you register."
-              : "Available on Arch Mainnet. Yours permanently once you register."
-          }
-          action={
-            <Link className="btn btn-primary btn-full" to={registerPathForLabel(canonicalName)}>
-              Register {canonicalName}
-            </Link>
-          }
-        />
+        <div className="open-empty-state">
+          <p className="inspector-status-line">
+            <span className="status-dot status-dot-success" aria-hidden="true" />
+            <span>Available</span>
+          </p>
+          <h1 className="inspector-title mono">{canonicalName}</h1>
+          <p className="open-empty-copy">
+            {activeNetwork === "testnet"
+              ? "Free on testnet and yours permanently once registered."
+              : "Available on Arch Mainnet with permanent ownership."}
+          </p>
+          <Link className="btn btn-primary" to={registerPathForLabel(canonicalName)}>
+            Register {canonicalName}
+          </Link>
+        </div>
       ) : null}
 
       {error && !available ? (
         <StatusNotice
           tone="error"
           title="Could not load name"
-          message="Try again in a moment, or search from Discover."
+          message="Try again in a moment, or search from the home page."
           detail={error}
         />
       ) : null}
 
       {profile && canonicalName ? (
         <>
-          <div className="domain-profile-layout">
-            <div className="domain-profile-main">
-              <div className="domain-profile-hero">
-                <p className="eyebrow">Domain profile</p>
-                <h1 className="domain-profile-title mono">{canonicalName}</h1>
-                <p className="domain-profile-art" aria-hidden="true">
-                  {label.slice(0, 2).toUpperCase() || "·"}
-                </p>
+          <header className="inspector-header">
+            <div className="inspector-title-block">
+              <h1 className="inspector-title mono">{canonicalName}</h1>
+              <div className="inspector-subtitle-row">
+                <span className="inspector-status-line">
+                  <span
+                    className={`status-dot ${listing ? "status-dot-success" : "status-dot-active"}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {listing
+                      ? `For sale · ${formatQuoteAmount(listing.price, listing.currency)}`
+                      : "Registered"}
+                  </span>
+                </span>
+                <span className="inspector-divider" aria-hidden="true">·</span>
+                <span className="inspector-category">{labelLengthCategory(canonicalName)}</span>
               </div>
+            </div>
 
-              <dl className="domain-profile-meta">
-                <div>
-                  <dt>Seller</dt>
-                  <dd>
-                    {profile.ownerDisplay ? (
-                      <div className="resolution-arch-value">
-                        <ExplorerLink
-                          kind="account"
-                          value={profile.ownerDisplay}
-                          truncate={{ head: 8, tail: 6 }}
-                          className="record-value-link mono"
-                        />
-                        <CopyValue value={profile.ownerDisplay} />
-                      </div>
-                    ) : (
-                      <span className="record-empty">Unknown</span>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Contact</dt>
-                  <dd>
-                    {contacts.length > 0 ? (
-                      <ul className="domain-profile-contact-list">
-                        {contacts.map((c) => (
-                          <li key={c.id}>
-                            <span className="domain-profile-contact-label">{c.label}</span>{" "}
-                            <span className="mono">{c.value}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <span className="record-empty">No contact records</span>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Description</dt>
-                  <dd>
-                    <span className="record-empty">
-                      {canonicalName} · {labelLengthCategory(canonicalName)}
-                    </span>
-                  </dd>
-                </div>
-              </dl>
+            <div className="inspector-header-actions">
+              {ownedByViewer ? (
+                <Link className="btn btn-primary" to={managePathForName(canonicalName)}>
+                  Manage
+                </Link>
+              ) : listing ? (
+                cta ? (
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    onClick={openWalletPicker}
+                  >
+                    Connect to buy
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    disabled={!canBuy || !!busy}
+                    onClick={() => void onBuy()}
+                  >
+                    {busy === MANAGE_ACTIONS.buy ? "Buying…" : "Buy now"}
+                  </button>
+                )
+              ) : (
+                <button
+                  className="btn btn-secondary"
+                  type="button"
+                  onClick={() => setTab("offers")}
+                >
+                  Make offer
+                </button>
+              )}
+            </div>
+          </header>
 
-              <div className="domain-profile-tabs" role="tablist" aria-label="Domain sections">
+          <div className="inspector-grid">
+            <div className="inspector-main">
+              <div className="underline-tabs" role="tablist" aria-label="Domain sections">
                 {(
                   [
                     ["details", "Details"],
@@ -503,302 +525,382 @@ export function ViewNameView() {
                     type="button"
                     role="tab"
                     aria-selected={tab === id}
-                    className={
-                      tab === id
-                        ? "domain-profile-tab domain-profile-tab-active"
-                        : "domain-profile-tab"
-                    }
+                    className={tab === id ? "underline-tab is-active" : "underline-tab"}
                     onClick={() => setTab(id)}
                   >
-                    {labelText}
+                    <span>{labelText}</span>
                     {id === "offers" && offers.length > 0 ? (
-                      <span className="domain-profile-tab-count">{offers.length}</span>
+                      <span className="underline-tab-count mono">{offers.length}</span>
                     ) : null}
                   </button>
                 ))}
               </div>
 
-              <div className="domain-profile-panel" role="tabpanel">
+              <div role="tabpanel" className="inspector-tabpanel">
                 {tab === "details" ? (
-                  <div className="domain-profile-details">
-                    <div>
-                      <h3 className="section-heading">Categories</h3>
-                      <p className="domain-profile-chip">{labelLengthCategory(canonicalName)}</p>
-                    </div>
-                    <div>
-                      <h3 className="section-heading">Addresses</h3>
-                      {addressRecords(extras).length > 0 ? (
-                        <ReadOnlyRecordGroups records={addressRecords(extras)} />
-                      ) : (
-                        <p className="view-name-status">No address records.</p>
-                      )}
-                    </div>
-                    <div>
-                      <h3 className="section-heading">Other records</h3>
-                      {otherRecords(extras).length > 0 ? (
-                        <ReadOnlyRecordGroups records={otherRecords(extras)} />
-                      ) : (
-                        <p className="view-name-status">No other records.</p>
-                      )}
-                    </div>
-                    {ownedByViewer ? (
-                      <Link className="btn btn-secondary" to={managePathForName(canonicalName)}>
-                        Manage this name
-                      </Link>
-                    ) : null}
+                  <div className="inspector-sections">
+                    <section className="hig-section">
+                      <div className="hig-section-header">
+                        <h2 className="hig-section-title">Resolution & Addresses</h2>
+                      </div>
+                      <div className="hig-group">
+                        <div className="hig-kv-row">
+                          <span className="hig-kv-label">Arch destination</span>
+                          <span className="hig-kv-value">
+                            {profile.ownerDisplay ? (
+                              <>
+                                <ExplorerLink
+                                  kind="account"
+                                  value={profile.ownerDisplay}
+                                  truncate={{ head: 10, tail: 8 }}
+                                  className="record-value-link mono"
+                                />
+                                <CopyValue value={profile.ownerDisplay} />
+                              </>
+                            ) : (
+                              <span className="record-empty">Unknown</span>
+                            )}
+                          </span>
+                        </div>
+                        {addresses.length > 0 ? (
+                          <ReadOnlyRecordGroups records={addresses} flat />
+                        ) : null}
+                      </div>
+                    </section>
+
+                    <section className="hig-section">
+                      <div className="hig-section-header">
+                        <h2 className="hig-section-title">Profile Records</h2>
+                      </div>
+                      <div className="hig-group">
+                        {profileRecords.length > 0 ? (
+                          <ReadOnlyRecordGroups records={profileRecords} flat />
+                        ) : (
+                          <p className="hig-empty-row">No profile, web, or social records published.</p>
+                        )}
+                      </div>
+                    </section>
                   </div>
                 ) : null}
 
                 {tab === "offers" ? (
-                  <div className="domain-profile-offers">
+                  <div className="inspector-sections">
                     {!ownedByViewer ? (
-                      <div className="domain-profile-offer-form">
-                        <h3 className="section-heading">Make an offer</h3>
-                        <QuoteAmountSelector
-                          amount={offerPrice}
-                          currency={effectiveOfferCurrency}
-                          allowedCurrencies={quoteCurrencies}
-                          label="Offer amount"
-                          balance={balance}
-                          balanceLoading={balanceLoading}
-                          walletConnected={!!account?.archAddress}
-                          onAmountChange={setOfferPrice}
-                          onCurrencyChange={setOfferCurrency}
-                        />
-                        {cta ? (
-                          <button
-                            className="btn btn-primary"
-                            type="button"
-                            onClick={openWalletPicker}
-                          >
-                            Connect to offer
-                          </button>
-                        ) : (
-                          <button
-                            className="btn btn-primary"
-                            type="button"
-                            disabled={!!busy || !offerAmountValid}
-                            onClick={() => void onMakeOffer()}
-                          >
-                            {busy === MANAGE_ACTIONS.makeOffer
-                              ? "Submitting…"
-                              : offerExceedsBalance
-                                ? `Insufficient ${quoteSymbol(effectiveOfferCurrency)}`
-                                : "Make offer"}
-                          </button>
-                        )}
-                        {actionKind === MANAGE_ACTIONS.makeOffer && actionTxid ? (
-                          <StatusNotice
-                            tone="success"
-                            title="Offer submitted"
-                            message="Your offer appears once the transaction confirms."
-                            detail={actionTxid}
+                      <section className="hig-section">
+                        <div className="hig-section-header">
+                          <h2 className="hig-section-title">Make an Offer</h2>
+                        </div>
+                        <div className="hig-group">
+                          <QuoteAmountSelector
+                            amount={offerPrice}
+                            currency={effectiveOfferCurrency}
+                            allowedCurrencies={quoteCurrencies}
+                            label="Offer amount"
+                            balance={balance}
+                            balanceLoading={balanceLoading}
+                            walletConnected={!!account?.archAddress}
+                            onAmountChange={setOfferPrice}
+                            onCurrencyChange={setOfferCurrency}
                           />
+                          <div className="hig-group-footer">
+                            {cta ? (
+                              <button
+                                className="btn btn-primary"
+                                type="button"
+                                onClick={openWalletPicker}
+                              >
+                                Connect to offer
+                              </button>
+                            ) : (
+                              <button
+                                className="btn btn-primary"
+                                type="button"
+                                disabled={!!busy || !offerAmountValid}
+                                onClick={() => void onMakeOffer()}
+                              >
+                                {busy === MANAGE_ACTIONS.makeOffer
+                                  ? "Submitting…"
+                                  : offerExceedsBalance
+                                    ? `Insufficient ${quoteSymbol(effectiveOfferCurrency)}`
+                                    : "Submit offer"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {actionKind === MANAGE_ACTIONS.makeOffer && actionTxid ? (
+                          <div className="inline-notice-wrap">
+                            <StatusNotice
+                              tone="success"
+                              title="Offer submitted"
+                              message="Your offer will appear once the transaction confirms."
+                              detail={actionTxid}
+                            />
+                          </div>
                         ) : null}
                         {actionKind === MANAGE_ACTIONS.makeOffer && actionError ? (
-                          <StatusNotice
-                            tone="error"
-                            title="Offer failed"
-                            message={actionError}
-                          />
+                          <div className="inline-notice-wrap">
+                            <StatusNotice
+                              tone="error"
+                              title="Offer failed"
+                              message={actionError}
+                            />
+                          </div>
                         ) : null}
-                      </div>
+                      </section>
                     ) : null}
 
-                    {offers.length === 0 ? (
-                      <p className="view-name-status">No active offers yet.</p>
-                    ) : (
-                      <ul className="domain-profile-offer-list">
-                        {offers.map((offer) => {
-                          const buyerHex = encodeArchAddress(offer.buyer);
-                          const isMine =
-                            !!account?.archAddress &&
-                            archAddressesEqual(buyerHex, account.archAddress);
-                          return (
-                            <li key={buyerHex} className="domain-profile-offer-row">
-                              <div>
-                                <p className="mono domain-profile-offer-price">
-                                  {formatQuoteAmount(offer.price, offer.currency)}
-                                </p>
-                                <p className="view-name-status">
-                                  From{" "}
-                                  <ExplorerLink
-                                    kind="account"
-                                    value={buyerHex}
-                                    truncate
-                                    className="mono"
-                                  />
-                                </p>
-                              </div>
-                              <div className="domain-profile-offer-actions">
-                                {isMine ? (
-                                  <button
-                                    className="btn btn-secondary"
-                                    type="button"
-                                    disabled={!!busy}
-                                    onClick={() => void onCancelOffer()}
-                                  >
-                                    Cancel
-                                  </button>
-                                ) : null}
-                                {ownedByViewer && offer.currency === "Arch" ? (
-                                  <button
-                                    className="btn btn-primary"
-                                    type="button"
-                                    disabled={!!busy}
-                                    onClick={() => void onAcceptOffer(offer)}
-                                  >
-                                    Accept
-                                  </button>
-                                ) : null}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
+                    <section className="hig-section">
+                      <div className="hig-section-header">
+                        <h2 className="hig-section-title">Active Offers</h2>
+                        <span className="hig-section-meta mono">{offers.length}</span>
+                      </div>
+                      <div className="hig-group">
+                        {offers.length === 0 ? (
+                          <p className="hig-empty-row">No active offers yet.</p>
+                        ) : (
+                          <ul className="hig-list">
+                            {offers.map((offer) => {
+                              const buyerHex = encodeArchAddress(offer.buyer);
+                              const isMine =
+                                !!account?.archAddress &&
+                                archAddressesEqual(buyerHex, account.archAddress);
+                              return (
+                                <li key={buyerHex} className="hig-list-item offer-row">
+                                  <div className="offer-row-info">
+                                    <span className="offer-row-price mono">
+                                      {formatQuoteAmount(offer.price, offer.currency)}
+                                    </span>
+                                    <span className="offer-row-buyer">
+                                      From{" "}
+                                      <ExplorerLink
+                                        kind="account"
+                                        value={buyerHex}
+                                        truncate
+                                        className="mono"
+                                      />
+                                    </span>
+                                  </div>
+                                  <div className="offer-row-actions">
+                                    {isMine ? (
+                                      <button
+                                        className="btn btn-secondary btn-small"
+                                        type="button"
+                                        disabled={!!busy}
+                                        onClick={() => void onCancelOffer()}
+                                      >
+                                        Cancel
+                                      </button>
+                                    ) : null}
+                                    {ownedByViewer && offer.currency === "Arch" ? (
+                                      <button
+                                        className="btn btn-primary btn-small"
+                                        type="button"
+                                        disabled={!!busy}
+                                        onClick={() => void onAcceptOffer(offer)}
+                                      >
+                                        Accept
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
+                    </section>
                   </div>
                 ) : null}
 
                 {tab === "activity" ? (
-                  <div className="domain-profile-activity">
+                  <section className="hig-section">
+                    <div className="hig-section-header">
+                      <h2 className="hig-section-title">Recent Activity</h2>
+                    </div>
                     {activityError ? (
                       <StatusNotice
                         tone="error"
                         title="Could not load activity"
                         message={activityError}
                       />
-                    ) : null}
-                    {!activityError && activity.length === 0 ? (
-                      <p className="view-name-status">No indexed transactions yet.</p>
-                    ) : null}
-                    {activity.length > 0 ? (
-                      <ul className="domain-profile-activity-list">
-                        {activity.map((row) => (
-                          <li key={row.txid} className="domain-profile-activity-row">
-                            <span
-                              className="domain-profile-activity-marker"
-                              aria-hidden="true"
-                            />
-                            <div className="domain-profile-activity-event">
-                              <span className="domain-profile-activity-title">
-                                {row.action?.title ?? "Transaction"}
-                                {row.failed ? (
-                                  <span className="domain-profile-activity-failed">
-                                    Failed
+                    ) : (
+                      <div className="hig-group">
+                        {activity.length === 0 ? (
+                          <p className="hig-empty-row">No indexed transactions yet.</p>
+                        ) : (
+                          <ul className="hig-list">
+                            {activity.map((row) => (
+                              <li key={row.txid} className="hig-list-item activity-row">
+                                <span
+                                  className={`status-dot ${row.failed ? "status-dot-error" : "status-dot-active"}`}
+                                  aria-hidden="true"
+                                />
+                                <div className="activity-row-body">
+                                  <span className="activity-row-title">
+                                    {row.action?.title ?? "Transaction"}
+                                    {row.failed ? (
+                                      <span className="activity-failed-label">Failed</span>
+                                    ) : null}
                                   </span>
-                                ) : null}
-                              </span>
-                              {row.action?.detail ? (
-                                <span className="domain-profile-activity-detail">
-                                  {row.action.detail}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="domain-profile-activity-meta">
-                              <time className="domain-profile-activity-time">
-                                {formatActivityTime(row.createdAt)}
-                              </time>
-                              <div className="domain-profile-activity-links">
-                                {row.blockHeight != null ? (
-                                  <span>
-                                    Block {row.blockHeight.toLocaleString()}
+                                  {row.action?.detail ? (
+                                    <span className="activity-row-detail mono">
+                                      {row.action.detail}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="activity-row-meta">
+                                  <time className="activity-row-time">
+                                    {formatActivityTime(row.createdAt)}
+                                  </time>
+                                  <span className="activity-row-links">
+                                    {row.blockHeight != null ? (
+                                      <span>Block {row.blockHeight.toLocaleString()}</span>
+                                    ) : null}
+                                    <ExplorerLink kind="tx" value={row.txid}>
+                                      Explorer ↗
+                                    </ExplorerLink>
                                   </span>
-                                ) : null}
-                                <ExplorerLink kind="tx" value={row.txid}>
-                                  View transaction ↗
-                                </ExplorerLink>
-                              </div>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </section>
                 ) : null}
               </div>
             </div>
 
-            <aside className="domain-profile-aside">
-              <div className="domain-profile-price-card">
-                <p className="eyebrow">Price</p>
-                {listing ? (
-                  <>
-                    <p className="domain-profile-list-price mono">
-                      {formatQuoteAmount(listing.price, listing.currency)}
-                    </p>
-                    <p className="view-name-status">Buy now</p>
-                  </>
-                ) : (
-                  <p className="domain-profile-list-price muted">Not listed</p>
-                )}
-
-                <div className="domain-profile-price-stats">
-                  <div>
-                    <span className="resolution-label">Top offer</span>
-                    <p className="mono">
-                      {topOffer
-                        ? formatQuoteAmount(topOffer.price, topOffer.currency)
-                        : "—"}
-                    </p>
+            <aside className="inspector-sidebar">
+              <section className="hig-section inspector-sticky">
+                <div className="hig-section-header">
+                  <h2 className="hig-section-title">Overview</h2>
+                </div>
+                <div className="hig-group">
+                  <div className="hig-kv-row">
+                    <span className="hig-kv-label">Owner</span>
+                    <span className="hig-kv-value">
+                      {profile.ownerDisplay ? (
+                        <>
+                          <ExplorerLink
+                            kind="account"
+                            value={profile.ownerDisplay}
+                            truncate={{ head: 6, tail: 4 }}
+                            className="record-value-link mono"
+                          />
+                          <CopyValue value={profile.ownerDisplay} label="" />
+                        </>
+                      ) : (
+                        <span className="record-empty">Unknown</span>
+                      )}
+                    </span>
                   </div>
-                  <div>
-                    <span className="resolution-label">Offers</span>
-                    <p className="mono">{offers.length}</p>
+                  <div className="hig-kv-row">
+                    <span className="hig-kv-label">Registration</span>
+                    <span className="hig-kv-value">
+                      <span className="hig-kv-text">Permanent</span>
+                    </span>
+                  </div>
+                  <div className="hig-kv-row">
+                    <span className="hig-kv-label">Price</span>
+                    <span className="hig-kv-value">
+                      <span className={listing ? "mono hig-kv-strong" : "record-empty"}>
+                        {listing
+                          ? formatQuoteAmount(listing.price, listing.currency)
+                          : "Not listed"}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="hig-kv-row">
+                    <span className="hig-kv-label">Top offer</span>
+                    <span className="hig-kv-value">
+                      <span className={topOffer ? "mono hig-kv-text" : "record-empty"}>
+                        {topOffer
+                          ? formatQuoteAmount(topOffer.price, topOffer.currency)
+                          : "—"}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="hig-kv-row">
+                    <span className="hig-kv-label">Offers</span>
+                    <span className="hig-kv-value">
+                      <span className="mono hig-kv-text">{offers.length}</span>
+                    </span>
+                  </div>
+                  {contactSummary.length > 0 ? (
+                    <div className="hig-kv-row">
+                      <span className="hig-kv-label">Contact</span>
+                      <span className="hig-kv-value">
+                        <span className="hig-kv-text">
+                          {contactSummary.map((c) => c.label).join(", ")}
+                        </span>
+                      </span>
+                    </div>
+                  ) : null}
+
+                  <div className="hig-group-footer inspector-aside-actions">
+                    {ownedByViewer ? (
+                      <Link
+                        className="btn btn-primary btn-full"
+                        to={managePathForName(canonicalName)}
+                      >
+                        Manage name
+                      </Link>
+                    ) : (
+                      <>
+                        {listing ? (
+                          cta ? (
+                            <button
+                              className="btn btn-primary btn-full"
+                              type="button"
+                              onClick={openWalletPicker}
+                            >
+                              Connect to buy
+                            </button>
+                          ) : (
+                            <button
+                              className="btn btn-primary btn-full"
+                              type="button"
+                              disabled={!canBuy || !!busy}
+                              onClick={() => void onBuy()}
+                            >
+                              {busy === MANAGE_ACTIONS.buy ? "Buying…" : "Buy now"}
+                            </button>
+                          )
+                        ) : null}
+                        <button
+                          className={`btn ${listing ? "btn-secondary" : "btn-primary"} btn-full`}
+                          type="button"
+                          onClick={() => setTab("offers")}
+                        >
+                          Make offer
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 {actionKind !== MANAGE_ACTIONS.makeOffer && actionTxid ? (
-                  <StatusNotice
-                    tone="success"
-                    title="Submitted"
-                    message="Refresh after confirmation."
-                    detail={actionTxid}
-                  />
+                  <div className="inline-notice-wrap">
+                    <StatusNotice
+                      tone="success"
+                      title="Transaction submitted"
+                      message="Refresh after confirmation."
+                      detail={actionTxid}
+                    />
+                  </div>
                 ) : null}
                 {actionKind !== MANAGE_ACTIONS.makeOffer && actionError ? (
-                  <StatusNotice tone="error" title="Action failed" message={actionError} />
+                  <div className="inline-notice-wrap">
+                    <StatusNotice
+                      tone="error"
+                      title="Action failed"
+                      message={actionError}
+                    />
+                  </div>
                 ) : null}
-
-                <div className="domain-profile-aside-actions">
-                  {ownedByViewer ? (
-                    <Link className="btn btn-secondary btn-full" to={managePathForName(canonicalName)}>
-                      Manage
-                    </Link>
-                  ) : null}
-                  {!ownedByViewer ? (
-                    <>
-                      <button
-                        className="btn btn-secondary btn-full"
-                        type="button"
-                        onClick={() => setTab("offers")}
-                      >
-                        Make offer
-                      </button>
-                      {listing ? (
-                        cta ? (
-                          <button
-                            className="btn btn-primary btn-full"
-                            type="button"
-                            onClick={openWalletPicker}
-                          >
-                            Connect to buy
-                          </button>
-                        ) : (
-                          <button
-                            className="btn btn-primary btn-full"
-                            type="button"
-                            disabled={!canBuy || !!busy}
-                            onClick={() => void onBuy()}
-                          >
-                            {busy === MANAGE_ACTIONS.buy ? "Buying…" : "Buy now"}
-                          </button>
-                        )
-                      ) : null}
-                    </>
-                  ) : null}
-                </div>
-              </div>
+              </section>
             </aside>
           </div>
         </>

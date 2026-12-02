@@ -13,6 +13,7 @@ import {
   confirmingNotice,
   decodeArchAddress,
   formatAnsMutationError,
+  getActiveNetwork,
   MANAGE_ACTIONS,
   mutationRetryLabel,
   pendingConfirmationMessage,
@@ -55,7 +56,6 @@ export function RegisterView() {
   const [label, setLabel] = useState(handoffLabel ?? "");
   const [txid, setTxid] = useState<string | null>(null);
   const [unconfirmed, setUnconfirmed] = useState(false);
-  /** Set only when the wallet signed as something other than it reported. */
   const [actor, setActor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [failedError, setFailedError] = useState<unknown>(null);
@@ -66,9 +66,8 @@ export function RegisterView() {
   const recovery = useWalletRecovery();
   const [step, setStep] = useState<"connect" | "setup" | "approve" | "complete">("connect");
   const prevAccountRef = useRef<string | null>(account?.archAddress ?? null);
-  // One derivation for the whole view: `cta` is null exactly when the
-  // extension can sign right now, so the button cannot promise an
-  // approval the wallet is in no position to give.
+
+  const network = getActiveNetwork();
   const cta = walletStatusCta(status);
   const ready = cta === null;
   const needsWallet = status.state === "no_extension";
@@ -76,8 +75,6 @@ export function RegisterView() {
   const registerAction = MANAGE_ACTIONS.register;
 
   useEffect(() => {
-    // Only react when a label query is present: valid → prefill, invalid → clear.
-    // Absent query leaves in-progress edits alone (plain /register nav).
     if (labelParam == null) return;
     setLabel(handoffLabel ?? "");
   }, [labelParam, handoffLabel]);
@@ -114,9 +111,6 @@ export function RegisterView() {
     const result = await recovery.run(action);
     if (result.ok) {
       setStep("approve");
-      // Adopting the wallet's current account is a decision the user
-      // already made by clicking; making them click Register a second
-      // time is the loop they were stuck in. Rebuild and resubmit.
       if (action === "adopt") {
         setStatusInfo(null);
         await runRegister();
@@ -130,14 +124,6 @@ export function RegisterView() {
     setError(formatAnsMutationError(result.error));
   }
 
-  /**
-   * One click, one wallet request.
-   *
-   * When the wallet cannot sign yet, this runs only the unblocking step
-   * (unlock / connect) and stops. It deliberately does not chain into
-   * signing afterwards: the user asked to unlock, and the next thing they
-   * should see is a header and a button that agree the wallet is ready.
-   */
   function onRegister(event: React.FormEvent) {
     event.preventDefault();
     if (cta) {
@@ -161,17 +147,11 @@ export function RegisterView() {
       const canonical = canonicalizeName(`${label.trim().toLowerCase()}.arch`);
       setBusy(true);
       setStep("connect");
-      // Re-read the wallet immediately before mutating: the status the
-      // button was rendered from can be seconds old, and an auto-lock in
-      // between is exactly the case that used to reach the signer.
       const current = await refresh();
       if (current.state !== "connected") throw walletStatusError(current);
       const existing = await ansClient.fetchNameAccount(canonical);
       if (existing) throw new Error(`${canonical} is already registered`);
       setStep("setup");
-      // The owner is whoever ends up paying, and that is not settled until
-      // a signature has been checked — so the instruction is rebuilt from
-      // the acting account rather than from the account the header shows.
       const outcome = await submitWithWindowArch(
         (actor) =>
           ansClient.buildRegister(decodeArchAddress(actor), label.trim().toLowerCase()),
@@ -189,7 +169,6 @@ export function RegisterView() {
       const kind = classifyWalletBlocker(err);
       setBlocker(kind);
       setFailedError(err);
-      // Any wallet failure invalidates what the header is showing.
       void refresh();
       setStep(account ? "approve" : "connect");
       setError(formatAnsMutationError(err));
@@ -216,38 +195,39 @@ export function RegisterView() {
   const errorTitle = notice?.title ?? submitFailureTitle(failedError, registerAction);
   const errorMessage =
     notice?.message ?? "The name was not registered. Review the details or try again.";
-  // The approval copy describes what the wallet is asking for, so it is only
-  // right while an Approve window is the thing being waited on.
   const confirming = confirmingNotice(progress, "registration");
   const approval = registrationApprovalCopy(confirming ? null : progress, fullName);
 
   return (
-    <section className="page-section">
-      <h1 className="page-title">Register a .arch name</h1>
-      <p className="page-subtitle">
-        Free on testnet. Yours permanently. Review the name, connect when prompted, then approve registration.
-      </p>
-      <ol className="progress-steps" aria-label="Registration progress">
-        <li className={progressStep === "connect" ? "current" : ""}>1. Connect</li>
-        <li className={progressStep === "setup" ? "current" : ""}>2. Account setup</li>
-        <li className={progressStep === "approve" || progressStep === "complete" ? "current" : ""}>
-          3. Register
-        </li>
-      </ol>
-      <aside className="approval-explainer" aria-live="polite">
-        <div>
-          <p className="approval-explainer-label">What you’ll approve</p>
-          <p className="approval-explainer-heading">{approval.heading}</p>
-          <p className="approval-explainer-detail">{approval.detail}</p>
-        </div>
-        <details>
-          <summary>Technical detail</summary>
-          <p>
-            First-time account setup is created and funded on testnet by the faucet.
-            It is needed only once per Arch account.
-          </p>
-        </details>
-      </aside>
+    <section className="checkout-page">
+      <nav className="breadcrumb" aria-label="Back navigation">
+        <Link className="breadcrumb-link" to="/">
+          ← Search
+        </Link>
+      </nav>
+
+      <header className="checkout-header">
+        <p className="hig-section-title">Register</p>
+        <h1 className={`checkout-title${fullName ? " mono" : ""}`}>
+          {fullName ?? "Register a .arch name"}
+        </h1>
+        <p className="checkout-subtitle">
+          {network === "testnet"
+            ? "Free on testnet with permanent ownership. Review your name and approve in your wallet."
+            : "Permanent on-chain ownership on Arch Mainnet."}
+        </p>
+
+        <ol className="checkout-steps" aria-label="Registration progress">
+          <li className={progressStep === "connect" ? "is-current" : ""}>1. Connect</li>
+          <li aria-hidden="true" className="checkout-step-sep">·</li>
+          <li className={progressStep === "setup" ? "is-current" : ""}>2. Account setup</li>
+          <li aria-hidden="true" className="checkout-step-sep">·</li>
+          <li className={progressStep === "approve" || progressStep === "complete" ? "is-current" : ""}>
+            3. Register
+          </li>
+        </ol>
+      </header>
+
       {error ? null : (
         <WalletStatusNotice
           status={status}
@@ -256,32 +236,76 @@ export function RegisterView() {
           onRun={(next) => void handleRecovery(next)}
         />
       )}
-      <form className="card stack" onSubmit={(e) => void onRegister(e)}>
-        <div>
-          <label className="input-label" htmlFor="label">Label</label>
-          <input
-            id="label"
-            className="input mono"
-            placeholder="alice"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            autoComplete="off"
-            aria-invalid={Boolean(label.trim()) && !fullName}
-            aria-describedby="label-help"
-          />
-          <p className="field-help" id="label-help">
-            {label.trim() && !fullName
-              ? "Use letters, numbers, or single hyphens; do not include .arch."
-              : "Your name will end in .arch."}
-          </p>
-        </div>
-        {fullName ? (
-          <div className="preview">
-            Registering <span className="mono">{fullName}</span>
+
+      <form className="checkout-form" onSubmit={(e) => void onRegister(e)}>
+        <div className="hig-group">
+          <div className="hig-form-row">
+            <label className="hig-kv-label" htmlFor="label">
+              Name
+            </label>
+            <div className="checkout-label-control">
+              <div className="checkout-label-input-wrap">
+                <input
+                  id="label"
+                  className="input mono checkout-label-input"
+                  placeholder="alice"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={Boolean(label.trim()) && !fullName}
+                  aria-describedby="label-help"
+                />
+                <span className="checkout-label-suffix mono" aria-hidden="true">.arch</span>
+              </div>
+              {label.trim() && !fullName ? (
+                <p className="field-help record-validation" id="label-help">
+                  Use letters, numbers, or single hyphens without .arch.
+                </p>
+              ) : (
+                <p className="sr-only" id="label-help">
+                  Your name will end in .arch.
+                </p>
+              )}
+            </div>
           </div>
-        ) : null}
+
+          <div className="hig-kv-row">
+            <span className="hig-kv-label">Network</span>
+            <span className="hig-kv-value">
+              <span className="hig-kv-text">
+                {network === "testnet" ? "Arch Testnet" : "Arch Mainnet"}
+              </span>
+            </span>
+          </div>
+
+          <div className="hig-kv-row">
+            <span className="hig-kv-label">Duration</span>
+            <span className="hig-kv-value">
+              <span className="hig-kv-text">Permanent</span>
+            </span>
+          </div>
+
+          <div className="hig-kv-row">
+            <span className="hig-kv-label">Account setup</span>
+            <span className="hig-kv-value">
+              <span className="hig-kv-text">{approval.heading}</span>
+            </span>
+          </div>
+
+          <div className="hig-kv-row checkout-total-row">
+            <span className="hig-kv-label">Total</span>
+            <span className="hig-kv-value">
+              <span className="mono hig-kv-strong">
+                {network === "testnet" ? "Free (0 ARCH)" : "Network fee only"}
+              </span>
+            </span>
+          </div>
+        </div>
+
         <button
-          className="btn btn-primary btn-full"
+          type="submit"
+          className="btn btn-primary btn-full checkout-submit"
           disabled={
             busy ||
             recovery.working !== null ||
@@ -307,39 +331,39 @@ export function RegisterView() {
             : cta
               ? cta.label
               : fullName
-                ? `Approve registration for ${fullName}`
+                ? `Register ${fullName}`
                 : "Register name"}
         </button>
+
+        <p className="checkout-caption">{approval.detail}</p>
       </form>
+
       {txid ? (
-        <div className="notice notice-success" role="status" aria-live="polite">
-          <div className="notice-body">
-            <p className="notice-title">
-              {unconfirmed ? "Submitted — not confirmed yet" : "Name registered"}
-            </p>
-            <p className="notice-message">
-              {unconfirmed
-                ? pendingConfirmationMessage("registration")
-                : "The transaction was submitted successfully."}{" "}
-              View on Explorer: <ExplorerLink kind="tx" value={txid} className="mono" />
-            </p>
-            {actor ? (
-              <p className="notice-message">
-                Arch Wallet signed with {shortArchAddress(actor)} — its active account,
-                which is not the account this site is connected to — so the name is owned
-                by {shortArchAddress(actor)}.
-              </p>
-            ) : null}
-            {fullName ? (
-              <div className="notice-action">
-                <Link className="btn btn-primary" to={`/manage?name=${encodeURIComponent(fullName)}`}>
-                  Manage {fullName}
-                </Link>
-              </div>
-            ) : null}
-          </div>
-        </div>
+        <StatusNotice
+          tone="success"
+          title={unconfirmed ? "Submitted — awaiting confirmation" : "Name registered"}
+          message={
+            unconfirmed
+              ? pendingConfirmationMessage("registration")
+              : actor
+                ? `Signed by ${shortArchAddress(actor)} (the active wallet account), which now owns this name.`
+                : "Your registration transaction was submitted."
+          }
+          metadata={
+            <>
+              Explorer: <ExplorerLink kind="tx" value={txid} className="mono" />
+            </>
+          }
+          action={
+            fullName ? (
+              <Link className="btn btn-primary btn-small" to={`/manage?name=${encodeURIComponent(fullName)}`}>
+                Manage {fullName}
+              </Link>
+            ) : undefined
+          }
+        />
       ) : null}
+
       {confirming ? (
         <StatusNotice tone="info" title={confirming.title} message={confirming.message} />
       ) : null}

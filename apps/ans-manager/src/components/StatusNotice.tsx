@@ -28,16 +28,15 @@ export function StatusNotice({
       role={tone === "error" ? "alert" : "status"}
       aria-live={tone === "error" ? "assertive" : "polite"}
     >
+      <span className={`status-dot status-dot-${tone}`} aria-hidden="true" />
       <div className="notice-body">
         <p className="notice-title">{title}</p>
         {message ? <p className="notice-message">{message}</p> : null}
-        {metadata ? <p className="result-owner mono">{metadata}</p> : null}
+        {metadata ? <div className="notice-meta mono">{metadata}</div> : null}
         {detail ? (
           <details className="notice-detail" open={openDetail}>
             <summary>Technical details</summary>
             <code>{detail}</code>
-            {/* Pinned to every report so a stale tab is never mistaken for a
-                broken fix. */}
             <code>build {ANS_BUILD}</code>
           </details>
         ) : null}

@@ -173,9 +173,10 @@ function handler(event) {
         {
           StringEquals: {
             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          },
-          StringLike: {
-            "token.actions.githubusercontent.com:sub": `repo:${props.githubRepository}:*`,
+            "token.actions.githubusercontent.com:sub": [
+              "repo:Arch-Network@158455584/arch-name-service@1303157329:environment:ans-manager",
+              `repo:${props.githubRepository}:environment:ans-manager`,
+            ],
           },
         },
         "sts:AssumeRoleWithWebIdentity",

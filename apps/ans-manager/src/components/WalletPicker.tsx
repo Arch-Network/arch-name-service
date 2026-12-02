@@ -179,7 +179,6 @@ export function WalletPicker({
           window.open(ARCH_EXTENSION_STORE_URL, "_blank", "noopener,noreferrer");
           return;
         }
-        // Drop any LaserEyes session so Arch becomes the effective fee payer.
         handleDisconnect();
         await connect("connect");
         onClose();
@@ -204,54 +203,64 @@ export function WalletPicker({
         onClick={(e) => e.stopPropagation()}
       >
         <header className="wallet-picker-header">
-          <h2 id={titleId}>Connect wallet</h2>
-          <button type="button" className="wallet-picker-close" onClick={onClose} aria-label="Close">
+          <h2 id={titleId}>Connect Wallet</h2>
+          <button
+            type="button"
+            className="wallet-picker-close"
+            onClick={onClose}
+            aria-label="Close"
+          >
             ×
           </button>
         </header>
-        <p className="wallet-picker-lead">
-          Arch Wallet is the default. Xverse, UniSat, Leather, and Phantom sign
-          ANS updates directly via BIP-322.
-        </p>
-        <ul className="wallet-picker-list">
-          {PICKER_WALLETS.map((wallet) => {
-            const present = detected(wallet.id);
-            const busy = busyId === wallet.id || (kitBusy && busyId === wallet.id);
-            return (
-              <li key={wallet.id}>
-                <button
-                  type="button"
-                  className="wallet-picker-option"
-                  disabled={connecting || kitBusy || busyId !== null}
-                  onClick={() => void pick(wallet)}
-                >
-                  <img src={wallet.iconSrc} alt="" width={28} height={28} />
-                  <span className="wallet-picker-option-text">
+
+        <div className="wallet-picker-body">
+          <p className="wallet-picker-lead">
+            Arch Wallet is recommended. Xverse, UniSat, Leather, and Phantom sign
+            updates directly via BIP-322.
+          </p>
+
+          <ul className="wallet-picker-list hig-group">
+            {PICKER_WALLETS.map((wallet) => {
+              const present = detected(wallet.id);
+              const busy = busyId === wallet.id || (kitBusy && busyId === wallet.id);
+              return (
+                <li key={wallet.id} className="wallet-picker-item">
+                  <button
+                    type="button"
+                    className="wallet-picker-option"
+                    disabled={connecting || kitBusy || busyId !== null}
+                    onClick={() => void pick(wallet)}
+                  >
+                    <img src={wallet.iconSrc} alt="" width={28} height={28} />
                     <span className="wallet-picker-option-name">{wallet.name}</span>
-                    <span className="wallet-picker-option-meta">
+                    <span className={`wallet-picker-option-meta${present ? " is-detected" : ""}`}>
                       {busy
                         ? "Waiting…"
                         : present
                           ? "Detected"
                           : wallet.kind === "arch"
-                            ? "Install / open"
+                            ? "Install"
                             : "Extension"}
                     </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        {(localError || connectionError) && (
-          <p className="wallet-picker-error" role="alert">
-            {localError || connectionError}
+                    <span className="row-chevron" aria-hidden="true">›</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+
+          {(localError || connectionError) && (
+            <p className="wallet-picker-error" role="alert">
+              {localError || connectionError}
+            </p>
+          )}
+
+          <p className="wallet-picker-note">
+            Linked Xverse or UniSat accounts inside Arch Wallet can sign updates —
+            approve in Arch Wallet, then confirm in your Bitcoin wallet.
           </p>
-        )}
-        <p className="wallet-picker-note">
-          Linked Xverse or UniSat accounts inside Arch Wallet can sign ANS
-          updates — Approve in Arch Wallet, then confirm in that Bitcoin wallet.
-        </p>
+        </div>
       </div>
     </div>
   );
