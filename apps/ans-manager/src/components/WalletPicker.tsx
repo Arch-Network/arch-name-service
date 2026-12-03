@@ -12,6 +12,7 @@ import {
   createArchExtensionPort,
   createKitLaserEyesPort,
   providerLabelFor,
+  resolveKitLaserEyesProviderId,
 } from "../lib/ans-wallet-port";
 import { setActiveAnsWalletPort } from "../lib/ans-wallet-session";
 import { ARCH_EXTENSION_STORE_URL } from "../lib/chrome-store";
@@ -74,17 +75,16 @@ const PICKER_WALLETS: PickerWallet[] = [
  */
 export function AnsWalletPortBridge() {
   const { account, status } = useArchWallet();
-  const { wallet: kitWallet } = useWallet();
+  const { wallet: kitWallet, laserEyes } = useWallet();
   const kitSigner = useWalletSigner();
   const connectionIdentity = useStore(walletKitStore, selectConnectionIdentity);
 
   useEffect(() => {
-    const providerId = connectionIdentity?.providerId;
-    const kitIsLaserEyes =
-      Boolean(kitWallet?.isConnected) &&
-      Boolean(providerId) &&
-      providerId !== "arch-extension" &&
-      !String(providerId).startsWith("turnkey-");
+    const providerId = resolveKitLaserEyesProviderId(
+      connectionIdentity?.providerId,
+      laserEyes?.provider,
+    );
+    const kitIsLaserEyes = Boolean(kitWallet?.isConnected) && Boolean(providerId);
 
     if (kitIsLaserEyes && kitWallet && providerId) {
       setActiveAnsWalletPort(
@@ -115,7 +115,7 @@ export function AnsWalletPortBridge() {
     }
 
     setActiveAnsWalletPort(null);
-  }, [account, status, kitWallet, kitSigner, connectionIdentity]);
+  }, [account, status, kitWallet, kitSigner, connectionIdentity, laserEyes?.provider]);
 
   return null;
 }
@@ -185,7 +185,9 @@ export function WalletPicker({
         return;
       }
       await handleConnect(wallet.id);
-      onClose();
+      if (walletKitStore.getState().wallet?.isConnected) {
+        onClose();
+      }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {

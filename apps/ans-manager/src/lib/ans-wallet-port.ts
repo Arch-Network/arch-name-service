@@ -164,3 +164,34 @@ export function providerLabelFor(providerId: string | null | undefined): string 
   if (!providerId) return "Wallet";
   return WALLET_PROVIDER_LABELS[providerId] ?? providerId;
 }
+
+/**
+ * Resolve the active LaserEyes provider id for a connected kit wallet.
+ *
+ * Manual connects stamp `connectionIdentity.providerId`. Silent session
+ * restores via `useSyncWalletSession` commit the wallet without stamping
+ * `providerId`, so fall back to `laserEyesProvider` only when
+ * `connectionProviderId` is absent.
+ */
+export function resolveKitLaserEyesProviderId(
+  connectionProviderId: string | null | undefined,
+  laserEyesProvider: string | null | undefined,
+): string | null {
+  if (connectionProviderId) {
+    if (
+      connectionProviderId === "arch-extension" ||
+      connectionProviderId.startsWith("turnkey-")
+    ) {
+      return null;
+    }
+    return connectionProviderId;
+  }
+  if (
+    !laserEyesProvider ||
+    laserEyesProvider === "arch-extension" ||
+    laserEyesProvider.startsWith("turnkey-")
+  ) {
+    return null;
+  }
+  return laserEyesProvider;
+}

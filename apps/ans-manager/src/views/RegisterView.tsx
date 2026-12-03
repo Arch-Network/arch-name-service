@@ -70,7 +70,6 @@ export function RegisterView() {
   const network = getActiveNetwork();
   const cta = walletStatusCta(status);
   const ready = cta === null;
-  const needsWallet = status.state === "no_extension";
   const progressStep = busy || step === "complete" ? step : ready ? "approve" : "connect";
   const registerAction = MANAGE_ACTIONS.register;
 
@@ -309,7 +308,6 @@ export function RegisterView() {
           disabled={
             busy ||
             recovery.working !== null ||
-            needsWallet ||
             status.state === "detecting" ||
             (ready && !fullName)
           }
@@ -326,8 +324,6 @@ export function RegisterView() {
               ? "Checking account setup…"
             : busy && step === "approve"
               ? "Waiting for approval…"
-            : needsWallet
-              ? "Install Arch Wallet to register"
             : cta
               ? cta.label
               : fullName

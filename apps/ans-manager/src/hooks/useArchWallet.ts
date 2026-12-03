@@ -15,7 +15,10 @@ import {
   walletKitStore,
 } from "@arch-network/wallet-connect-kit";
 import { useStore } from "zustand";
-import { providerLabelFor } from "../lib/ans-wallet-port";
+import {
+  providerLabelFor,
+  resolveKitLaserEyesProviderId,
+} from "../lib/ans-wallet-port";
 import { hasArchProvider, isCurrentWalletPrompt } from "../lib/wallet-gateway";
 import {
   probeWalletStatus,
@@ -67,10 +70,15 @@ const ArchWalletContext = createContext<ArchWalletContextValue | null>(null);
 
 function kitLaserEyesAccount(
   kitWallet: { address: string; pubkey: string; archAddress: string; isConnected: boolean } | null,
-  providerId: string | null | undefined,
+  connectionProviderId: string | null | undefined,
+  laserEyesProvider: string | null | undefined,
 ): ConnectedAccount | null {
-  if (!kitWallet?.isConnected || !providerId) return null;
-  if (providerId === "arch-extension" || providerId.startsWith("turnkey-")) return null;
+  if (!kitWallet?.isConnected) return null;
+  const providerId = resolveKitLaserEyesProviderId(
+    connectionProviderId,
+    laserEyesProvider,
+  );
+  if (!providerId) return null;
   return {
     address: kitWallet.address,
     publicKey: kitWallet.pubkey,
@@ -94,12 +102,19 @@ export function ArchWalletProvider({ children }: { children: ReactNode }) {
   const [walletPickerOpen, setWalletPickerOpen] = useState(false);
   const mountedRef = useRef(true);
 
-  const { wallet: kitWallet } = useWallet();
+  const { wallet: kitWallet, laserEyes } = useWallet();
   const connectionIdentity = useStore(walletKitStore, selectConnectionIdentity);
   const kitAccount = useMemo(
-    () => kitLaserEyesAccount(kitWallet, connectionIdentity?.providerId),
-    [kitWallet, connectionIdentity],
+    () =>
+      kitLaserEyesAccount(
+        kitWallet,
+        connectionIdentity?.providerId,
+        laserEyes?.provider,
+      ),
+    [kitWallet, connectionIdentity, laserEyes?.provider],
   );
+  const kitAccountRef = useRef<ConnectedAccount | null>(kitAccount);
+  kitAccountRef.current = kitAccount;
 
   const status: WalletStatus = kitAccount
     ? { state: "connected", account: kitAccount }
@@ -119,7 +134,14 @@ export function ArchWalletProvider({ children }: { children: ReactNode }) {
     setWalletPickerOpen(false);
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<WalletStatus> => {
+    // LaserEyes / kit wallets (Xverse, UniSat, Leather, Phantom) own the active
+    // session directly — never fall through to `probeWalletStatus()`, which only
+    // inspects `window.arch` and throws "Arch Wallet is not available" on mobile
+    // or any browser without the Arch Chrome extension.
+    if (kitAccountRef.current) {
+      return { state: "connected", account: kitAccountRef.current };
+    }
     const next = await probeWalletStatus();
     if (!mountedRef.current) return next;
     setArchStatus((current) => {

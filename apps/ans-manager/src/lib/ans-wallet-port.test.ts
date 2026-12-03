@@ -4,6 +4,7 @@ import {
   createKitLaserEyesPort,
   isDigestSigner,
   kitSignerToAnsHashSigner,
+  resolveKitLaserEyesProviderId,
 } from "./ans-wallet-port";
 import {
   __resetActiveAnsWalletPort,
@@ -91,5 +92,13 @@ describe("ans-wallet-port adapters", () => {
     await expect(
       port.signMessageHash(Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("")),
     ).resolves.toBe(sig);
+  });
+
+  it("resolves LaserEyes providerId across manual connect and silent restore", () => {
+    expect(resolveKitLaserEyesProviderId("xverse", null)).toBe("xverse");
+    expect(resolveKitLaserEyesProviderId(undefined, "xverse")).toBe("xverse");
+    expect(resolveKitLaserEyesProviderId("arch-extension", "xverse")).toBeNull();
+    expect(resolveKitLaserEyesProviderId("turnkey-passkey", "xverse")).toBeNull();
+    expect(resolveKitLaserEyesProviderId(null, null)).toBeNull();
   });
 });
