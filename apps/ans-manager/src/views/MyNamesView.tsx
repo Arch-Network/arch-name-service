@@ -112,7 +112,13 @@ export function MyNamesView() {
   }
 
   useEffect(() => {
-    if (!reportedAccount) return;
+    if (!reportedAccount) {
+      autoLoadedAccount.current = null;
+      setResult(null);
+      setError(null);
+      setFilter("");
+      return;
+    }
     if (
       autoLoadedAccount.current &&
       archIdentitiesEqual(autoLoadedAccount.current, reportedAccount.archAddress)

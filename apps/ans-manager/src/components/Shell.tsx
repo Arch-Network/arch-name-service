@@ -2,7 +2,6 @@ import { Link, NavLink, Outlet } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useArchWallet } from "../hooks/useArchWallet";
 import { useWalletRecovery } from "../hooks/useWalletRecovery";
-import { shortArchAddress } from "../lib/arch-identity";
 import { explorerBaseUrl } from "../lib/explorer";
 import {
   getActiveNetwork,
@@ -13,7 +12,7 @@ import {
 } from "../lib/network";
 import { walletCtaDisabled, walletStatusCta } from "../lib/wallet-status";
 import { ArchLogo } from "./ArchLogo";
-import { ExplorerLink } from "./ExplorerLink";
+import { WalletMenu } from "./WalletMenu";
 
 export function Shell() {
   const { status, reportedAccount, connecting, error, openWalletPicker } = useArchWallet();
@@ -23,9 +22,6 @@ export function Shell() {
   const networkLabel = network === "mainnet" ? "Mainnet" : "Testnet";
   const cta = walletStatusCta(status);
   const busy = connecting || recovery.working !== null;
-  const providerLabel =
-    reportedAccount?.providerLabel ??
-    (reportedAccount?.providerId === "arch-extension" ? "Arch" : null);
 
   useEffect(() => subscribeActiveNetwork(setNetwork), []);
 
@@ -82,19 +78,11 @@ export function Shell() {
             </div>
 
             {reportedAccount ? (
-              <ExplorerLink
-                kind="account"
-                value={reportedAccount.archAddress}
-                className="wallet-status-link mono"
-              >
-                <span className="status-dot status-dot-active" aria-hidden="true" />
-                {providerLabel ? (
-                  <span className="wallet-status-provider">{providerLabel}</span>
-                ) : null}
-                <span className="wallet-status-addr">
-                  {shortArchAddress(reportedAccount.archAddress)}
-                </span>
-              </ExplorerLink>
+              <WalletMenu
+                account={reportedAccount}
+                network={network}
+                unsupported={status.state === "unsupported_account"}
+              />
             ) : !cta ? null : (
               <button
                 type="button"

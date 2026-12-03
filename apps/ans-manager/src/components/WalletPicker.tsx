@@ -128,7 +128,7 @@ export function WalletPicker({
   onClose: () => void;
 }) {
   const titleId = useId();
-  const { connect, connecting } = useArchWallet();
+  const { connect, connecting, reportedAccount } = useArchWallet();
   const {
     handleConnect,
     handleDisconnect,
@@ -205,7 +205,7 @@ export function WalletPicker({
         onClick={(e) => e.stopPropagation()}
       >
         <header className="wallet-picker-header">
-          <h2 id={titleId}>Connect Wallet</h2>
+          <h2 id={titleId}>{reportedAccount ? "Switch Wallet" : "Connect Wallet"}</h2>
           <button
             type="button"
             className="wallet-picker-close"
