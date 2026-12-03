@@ -1,0 +1,43 @@
+{
+  "network": "mainnet",
+  "dry_run": false,
+  "rpc_url": "https://rpc.mainnet.arch.network",
+  "program_id": "4mPNDm3X31pY4HhqgWRM3qhihWSnyomft1WBPRFkBU5e",
+  "deployer": "3u3j794Fbi9DMwvSFEHxtn3aqz9QYmPsBTx8YLMWt3od",
+  "namespace_authority": "GoEznZdKwR3gTUmSGSmsusHu2jWxTghTXEn7pA8zzwQb",
+  "deployer_payer": {
+    "present": true,
+    "system_owned": true,
+    "lamports": 7255632,
+    "required_lamports": 5000000,
+    "suitable": true
+  },
+  "namespace_authority_payer": {
+    "present": true,
+    "system_owned": true,
+    "lamports": 1994566,
+    "required_lamports": 1000000,
+    "suitable": true
+  },
+  "program_deployed": true,
+  "registry_config": "EGyoCrukGEAUYCCitaeUAgUkSwyihbYNaErhU15GNEit",
+  "registry_initialized": true,
+  "transactions": [
+    {
+      "operation": "publish_idl",
+      "txid": "1425c29df803dc688799e7fe907531c56eaeeda44b20c59cd9effc1cfff68c5b"
+    },
+    {
+      "operation": "publish_idl",
+      "txid": "e5c327db722ae44efd82db6ce8e4cb13d9f367258c576da137f4cf89f8d1a1ec"
+    },
+    {
+      "operation": "publish_idl",
+      "txid": "63bafb7d2ddaeb614d9c4780ff16e7f0998886f04f0467841cbdae33abb171c9"
+    },
+    {
+      "operation": "publish_idl",
+      "txid": "decb2afc8829290cb34c6c06a522d6a448752c09aa2b8fb5b6d68541e6692b1c"
+    }
+  ]
+}

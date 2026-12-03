@@ -8,7 +8,6 @@ import {
   accountMismatchFromError,
   accountMismatchUserMessage,
   allowedQuoteCurrencies,
-  ansClient,
   AnsStepError,
   approvalNotice,
   assertAnsSigningSupported,
@@ -23,7 +22,6 @@ import {
   isSignatureMismatchError,
   isWalletAccountChangedError,
   MAINNET_FUNDING_MESSAGE,
-  MAINNET_PENDING_MESSAGE,
   MANAGE_ACTIONS,
   mutationFailureTitle,
   needsWalletReconnect,
@@ -85,17 +83,12 @@ describe("ans manager helpers", () => {
     expect(allowedQuoteCurrencies()).toEqual(["Arch", "Btc"]);
   });
 
-  it("returns structured pending state when mainnet programId is placeholder zeros", async () => {
+  it("reports mainnet registry as deployed and ready once programId is configured", () => {
     setActiveNetwork("mainnet");
-    expect(isMainnetDeployed()).toBe(false);
-    expect(getAnsClientState()).toEqual({
-      status: "pending",
-      network: "mainnet",
-      message: MAINNET_PENDING_MESSAGE,
-    });
-    await expect(ansClient.listNameAccounts()).rejects.toThrow(
-      MAINNET_PENDING_MESSAGE,
-    );
+    expect(isMainnetDeployed()).toBe(true);
+    const state = getAnsClientState();
+    expect(state.status).toBe("ready");
+    expect(state.network).toBe("mainnet");
   });
 
   it("disables faucet on mainnet with an actionable funding message", async () => {

@@ -1,17 +1,11 @@
 import type { AnsDeploymentManifest } from "../types.js";
 
-/**
- * Mainnet deployment manifest.
- *
- * `programId` / `registryConfig` stay all-zero until the first mainnet deploy
- * artifact is recorded. `assertManifestConsistency` / `loadMainnetManifest`
- * refuse all-zero IDs so clients cannot silently talk to a missing program.
- */
+/** Frozen mainnet deployment. Keep in sync with manifests/mainnet.json. */
 export const MAINNET_MANIFEST: AnsDeploymentManifest = {
   network: "mainnet",
   rpcUrl: "https://rpc.mainnet.arch.network",
-  programId: "0000000000000000000000000000000000000000000000000000000000000000",
-  registryConfig: "0000000000000000000000000000000000000000000000000000000000000000",
+  programId: "37f1e7d167975dd64dd4f44feb12022297cd67a77f9f48b97502e354c47adad9",
+  registryConfig: "c53fdcc1cae2d1a79a23da11068e30a3212b767ef7b973283cb702194dd05d89",
   networkId: 1,
   namespace: ".arch",
   programVersion: 1,

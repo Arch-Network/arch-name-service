@@ -24,6 +24,7 @@ import {
   encodeTaprootAddress,
   hexToBytes,
   MAINNET_MANIFEST,
+  loadMainnetManifest,
   loadTestnetManifest,
   nameHash,
   resolveOwner,
@@ -214,7 +215,18 @@ describe("Rust fixture parity", () => {
     expect(() => assertManifestConsistency(manifest)).not.toThrow();
   });
 
-  it("refuses the unset mainnet placeholder until deploy IDs are recorded", () => {
-    expect(() => assertManifestConsistency(MAINNET_MANIFEST)).toThrow(/unset/);
+  it("validates the frozen mainnet manifest PDA", () => {
+    const manifest = loadMainnetManifest();
+    expect(() => assertManifestConsistency(manifest)).not.toThrow();
+  });
+
+  it("refuses unset all-zero mainnet placeholder IDs", () => {
+    expect(() =>
+      assertManifestConsistency({
+        ...MAINNET_MANIFEST,
+        programId: "0".repeat(64),
+        registryConfig: "0".repeat(64),
+      }),
+    ).toThrow(/unset/);
   });
 });
