@@ -86,6 +86,21 @@ let cachedTransport: AnsTransport | null = null;
 let cachedClientNetwork: AnsNetwork | null = null;
 let cachedClient: AnsClient | null = null;
 
+const NAME_ACCOUNTS_CACHE_TTL_MS = 30_000;
+type NameAccountsResult = Awaited<ReturnType<AnsClient["listNameAccounts"]>>;
+const nameAccountsCache = new Map<
+  AnsNetwork,
+  { expiresAt: number; value: NameAccountsResult }
+>();
+
+export function invalidateNameAccountsCache(network?: AnsNetwork): void {
+  if (network) {
+    nameAccountsCache.delete(network);
+  } else {
+    nameAccountsCache.clear();
+  }
+}
+
 subscribeActiveNetwork(() => {
   cachedTransportNetwork = null;
   cachedTransport = null;
@@ -157,8 +172,21 @@ export const ansClient = {
     getAnsClient().resolvePrimary(...args),
   listOwnedNames: async (...args: Parameters<AnsClient["listOwnedNames"]>) =>
     getAnsClient().listOwnedNames(...args),
-  listNameAccounts: async (...args: Parameters<AnsClient["listNameAccounts"]>) =>
-    getAnsClient().listNameAccounts(...args),
+  listNameAccounts: async (opts?: { force?: boolean }) => {
+    const network = getActiveNetwork();
+    if (!opts?.force) {
+      const cached = nameAccountsCache.get(network);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.value;
+      }
+    }
+    const rows = await getAnsClient().listNameAccounts();
+    nameAccountsCache.set(network, {
+      expiresAt: Date.now() + NAME_ACCOUNTS_CACHE_TTL_MS,
+      value: rows,
+    });
+    return rows;
+  },
   listRecentNames: async (...args: Parameters<AnsClient["listRecentNames"]>) =>
     getAnsClient().listRecentNames(...args),
   listActiveListings: async (
@@ -1264,6 +1292,7 @@ export async function submitWithWindowArch(
       onProgress,
       confirmEffect,
     });
+    invalidateNameAccountsCache(getActiveNetwork());
     return {
       txid,
       actorArchAddress,
@@ -1297,6 +1326,7 @@ export async function submitWithWindowArch(
         confirmEffect,
       });
       rememberSignerObservation(reported, actorArchAddress);
+      invalidateNameAccountsCache(getActiveNetwork());
       return {
         txid,
         actorArchAddress,

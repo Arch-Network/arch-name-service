@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clearCachedExploreEntries,
   collectionFloors,
   collectionStats,
   entryMatchesCollection,
@@ -10,9 +11,11 @@ import {
   marketplaceFloors,
   newestListings,
   parseCollectionId,
+  readCachedExploreEntries,
   sortMarketplaceEntries,
   topListingsByPrice,
   uniqueOwnerCount,
+  writeCachedExploreEntries,
   type MarketplaceEntry,
 } from "./marketplace";
 
@@ -216,5 +219,30 @@ describe("marketplace helpers", () => {
       "old.arch",
       "undated.arch",
     ]);
+  });
+
+  it("round-trips explore entries with bigints through localStorage per network", () => {
+    clearCachedExploreEntries();
+    localStorage.clear();
+    const snapshot: MarketplaceEntry[] = [
+      {
+        name: "satoshi.arch",
+        ownerDisplay: "owner1",
+        registeredAtSlot: 42n,
+        registeredAt: 1700000000000,
+        listing: {
+          currency: "Arch",
+          price: 5_000_000_000n,
+          listedAtSlot: 99n,
+          listedAt: 1700000005000,
+        },
+      },
+    ];
+
+    writeCachedExploreEntries("mainnet", snapshot);
+    clearCachedExploreEntries("mainnet");
+
+    expect(readCachedExploreEntries("mainnet")).toEqual(snapshot);
+    expect(readCachedExploreEntries("testnet")).toBeNull();
   });
 });

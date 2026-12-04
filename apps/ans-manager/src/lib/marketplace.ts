@@ -1,3 +1,4 @@
+import type { AnsNetwork } from "./network";
 import { labelFromCanonical } from "./register-handoff";
 import { QUOTE_DECIMALS } from "./quote-amount";
 
@@ -324,4 +325,121 @@ export function collectionFloors(
 export function explorePathForCollection(collectionId: CollectionId = "all"): string {
   if (collectionId === "all") return "/explore";
   return `/explore?collection=${encodeURIComponent(collectionId)}`;
+}
+
+const EXPLORE_CACHE_PREFIX = "ans-explore-entries-v1:";
+const exploreMemoryCache = new Map<AnsNetwork, MarketplaceEntry[]>();
+
+type SerializedMarketplaceEntry = {
+  name: string;
+  ownerDisplay: string;
+  registeredAtSlot: string;
+  registeredAt?: number | null;
+  listing?: {
+    currency: "Arch" | "Btc";
+    price: string;
+    listedAtSlot?: string;
+    listedAt?: number | null;
+  } | null;
+};
+
+function serializeEntry(entry: MarketplaceEntry): SerializedMarketplaceEntry {
+  return {
+    name: entry.name,
+    ownerDisplay: entry.ownerDisplay,
+    registeredAtSlot: entry.registeredAtSlot.toString(),
+    registeredAt: entry.registeredAt ?? null,
+    listing: entry.listing
+      ? {
+          currency: entry.listing.currency,
+          price: entry.listing.price.toString(),
+          listedAtSlot: entry.listing.listedAtSlot?.toString(),
+          listedAt: entry.listing.listedAt ?? null,
+        }
+      : null,
+  };
+}
+
+function deserializeEntry(raw: unknown): MarketplaceEntry | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Partial<SerializedMarketplaceEntry>;
+  if (
+    typeof item.name !== "string" ||
+    typeof item.ownerDisplay !== "string" ||
+    typeof item.registeredAtSlot !== "string"
+  ) {
+    return null;
+  }
+  let listing: MarketplaceEntry["listing"] = null;
+  if (item.listing && typeof item.listing === "object") {
+    const l = item.listing;
+    if ((l.currency !== "Arch" && l.currency !== "Btc") || typeof l.price !== "string") {
+      return null;
+    }
+    listing = {
+      currency: l.currency,
+      price: BigInt(l.price),
+      listedAtSlot:
+        typeof l.listedAtSlot === "string" ? BigInt(l.listedAtSlot) : undefined,
+      listedAt: typeof l.listedAt === "number" ? l.listedAt : null,
+    };
+  }
+  return {
+    name: item.name,
+    ownerDisplay: item.ownerDisplay,
+    registeredAtSlot: BigInt(item.registeredAtSlot),
+    registeredAt: typeof item.registeredAt === "number" ? item.registeredAt : null,
+    listing,
+  };
+}
+
+/** Read the last-known Explore directory for `network` (memory, then localStorage). */
+export function readCachedExploreEntries(
+  network: AnsNetwork,
+): MarketplaceEntry[] | null {
+  const inMemory = exploreMemoryCache.get(network);
+  if (inMemory) return inMemory;
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(`${EXPLORE_CACHE_PREFIX}${network}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const entries: MarketplaceEntry[] = [];
+    for (const item of parsed) {
+      const decoded = deserializeEntry(item);
+      if (decoded) entries.push(decoded);
+    }
+    exploreMemoryCache.set(network, entries);
+    return entries;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the Explore directory snapshot for instant subsequent renders. */
+export function writeCachedExploreEntries(
+  network: AnsNetwork,
+  entries: MarketplaceEntry[],
+): void {
+  exploreMemoryCache.set(network, entries);
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(
+        `${EXPLORE_CACHE_PREFIX}${network}`,
+        JSON.stringify(entries.map(serializeEntry)),
+      );
+    }
+  } catch {
+    // Private browsing or quota errors must never block the UI.
+  }
+}
+
+/** Clear in-memory Explore cache (primarily for tests). */
+export function clearCachedExploreEntries(network?: AnsNetwork): void {
+  if (network) {
+    exploreMemoryCache.delete(network);
+  } else {
+    exploreMemoryCache.clear();
+  }
 }

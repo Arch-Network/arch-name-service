@@ -632,11 +632,7 @@ export class AnsClient {
     const entries = await this.transport.getProgramAccounts(this.programId, [
       { DataContent: { offset: 0, bytes: Array.from(LISTING_ACCOUNT_DISCRIMINATOR) } },
     ]);
-    const out: Array<{ name: string; listing: ListingAccount }> = [];
-    const names = await this.listNameAccounts();
-    const byHash = new Map(
-      names.map((entry) => [bytesToHex(entry.account.nameHash), entry.name] as const),
-    );
+    const activeListings: ListingAccount[] = [];
     for (const entry of entries) {
       if (!bytesEqual(entry.account.owner, this.programId)) continue;
       try {
@@ -649,12 +645,47 @@ export class AnsClient {
           listing.nameHash,
         );
         if (!bytesEqual(expected, entry.pubkey)) continue;
-        const name = byHash.get(bytesToHex(listing.nameHash));
-        if (!name) continue;
-        out.push({ name, listing });
+        activeListings.push(listing);
       } catch {
         // skip
       }
+    }
+    if (activeListings.length === 0) return [];
+
+    // Fast path: fetch only the NameAccounts for active listings instead of
+    // scanning the entire registry with a second get_program_accounts call.
+    if (this.transport.getMultipleAccounts && activeListings.length <= 100) {
+      const nameAddresses = activeListings.map((listing) =>
+        deriveNameAddress(this.programId, this.manifest.namespace, listing.nameHash),
+      );
+      const accounts = await this.transport.getMultipleAccounts(nameAddresses);
+      const out: Array<{ name: string; listing: ListingAccount }> = [];
+      for (let i = 0; i < activeListings.length; i += 1) {
+        const raw = accounts[i];
+        if (!raw || raw.data.length === 0 || !bytesEqual(raw.owner, this.programId)) {
+          continue;
+        }
+        try {
+          const decoded = decodeNameAccount(raw.data);
+          validateHeader(decoded.header, NAME_ACCOUNT_DISCRIMINATOR);
+          const name = canonicalizeName(`${decoded.canonicalLabel}.arch`);
+          out.push({ name, listing: activeListings[i]! });
+        } catch {
+          // skip invalid name account
+        }
+      }
+      return out;
+    }
+
+    const names = await this.listNameAccounts();
+    const byHash = new Map(
+      names.map((entry) => [bytesToHex(entry.account.nameHash), entry.name] as const),
+    );
+    const out: Array<{ name: string; listing: ListingAccount }> = [];
+    for (const listing of activeListings) {
+      const name = byHash.get(bytesToHex(listing.nameHash));
+      if (!name) continue;
+      out.push({ name, listing });
     }
     return out;
   }

@@ -5,7 +5,7 @@ import bs58 from "bs58";
 import { StatusNotice } from "../components/StatusNotice";
 import { ansClient } from "../lib/ans";
 import { shortArchAddress } from "../lib/arch-identity";
-import { getActiveRegistryStatus, setActiveNetwork } from "../lib/network";
+import { getActiveNetwork, getActiveRegistryStatus, setActiveNetwork } from "../lib/network";
 import { formatQuoteBaseUnits, quoteSymbol } from "../lib/quote-amount";
 import {
   MARKETPLACE_COLLECTIONS,
@@ -18,8 +18,10 @@ import {
   marketplaceFloors,
   newestListings,
   parseCollectionId,
+  readCachedExploreEntries,
   sortMarketplaceEntries,
   topListingsByPrice,
+  writeCachedExploreEntries,
   type CollectionId,
   type MarketplaceEntry,
   type MarketplaceSort,
@@ -28,6 +30,7 @@ import { viewPathForName } from "../lib/register-handoff";
 import {
   EMPTY_REGISTRY_TIMELINE,
   fetchRegistryTimeline,
+  type RegistryTimeline,
 } from "../lib/registry-activity";
 
 function formatCapacity(registered: number, capacity: number | null): string {
@@ -74,65 +77,139 @@ function PulseColumn({
 export function ExploreView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const collectionId = parseCollectionId(searchParams.get("collection"));
-  const [entries, setEntries] = useState<MarketplaceEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const network = getActiveNetwork();
+  const registryStatus = getActiveRegistryStatus(network);
+  const initialCache = registryStatus.deployed
+    ? readCachedExploreEntries(network)
+    : null;
+  const [entries, setEntries] = useState<MarketplaceEntry[]>(
+    () => initialCache ?? [],
+  );
+  const [loading, setLoading] = useState(
+    () => registryStatus.deployed && initialCache === null,
+  );
+  const [directoryLoaded, setDirectoryLoaded] = useState(
+    () => !registryStatus.deployed || initialCache !== null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<MarketplaceSort>("price-asc");
   const [listedOnly, setListedOnly] = useState(true);
-  const registryStatus = getActiveRegistryStatus();
 
   useEffect(() => {
     if (!registryStatus.deployed) {
       setEntries([]);
       setLoading(false);
+      setDirectoryLoaded(true);
       setError(null);
       return;
     }
     let cancelled = false;
-    setLoading(true);
+    const hasInitialCache = readCachedExploreEntries(network) !== null;
+    if (!hasInitialCache) {
+      setLoading(true);
+      setDirectoryLoaded(false);
+    }
     setError(null);
-    void Promise.all([
-      ansClient.listNameAccounts(),
-      ansClient.listActiveListings(),
-      fetchRegistryTimeline().catch(() => EMPTY_REGISTRY_TIMELINE),
-    ])
-      .then(([rows, listings, timeline]) => {
-        if (cancelled) return;
-        const byName = new Map(
-          listings.map((row) => [
-            row.name,
-            {
-              currency: row.listing.currency,
-              price: row.listing.price,
-              listedAtSlot: row.listing.createdAtSlot,
-              listedAt:
-                timeline.listedAtByNameHash.get(bytesToHex(row.listing.nameHash)) ??
-                null,
-            },
-          ]),
-        );
-        setEntries(
-          rows.map((row) => ({
-            name: row.name,
-            ownerDisplay: bs58.encode(row.account.owner),
-            registeredAtSlot: row.account.registeredAtSlot,
-            registeredAt: timeline.registeredAtByName.get(row.name) ?? null,
-            listing: byName.get(row.name) ?? null,
-          })),
-        );
+
+    let latestRows: Awaited<ReturnType<typeof ansClient.listNameAccounts>> | null = null;
+    let latestListings: Awaited<ReturnType<typeof ansClient.listActiveListings>> | null =
+      null;
+    let latestTimeline: RegistryTimeline = EMPTY_REGISTRY_TIMELINE;
+
+    function buildEntries(
+      rows: NonNullable<typeof latestRows>,
+      listings: NonNullable<typeof latestListings>,
+      timeline: RegistryTimeline,
+    ): MarketplaceEntry[] {
+      const byName = new Map(
+        listings.map((row) => [
+          row.name,
+          {
+            currency: row.listing.currency,
+            price: row.listing.price,
+            listedAtSlot: row.listing.createdAtSlot,
+            listedAt:
+              timeline.listedAtByNameHash.get(bytesToHex(row.listing.nameHash)) ??
+              null,
+          },
+        ]),
+      );
+      return rows.map((row) => ({
+        name: row.name,
+        ownerDisplay: bs58.encode(row.account.owner),
+        registeredAtSlot: row.account.registeredAtSlot,
+        registeredAt: timeline.registeredAtByName.get(row.name) ?? null,
+        listing: byName.get(row.name) ?? null,
+      }));
+    }
+
+    function commitIfReady() {
+      if (cancelled) return;
+      if (latestRows && latestListings) {
+        const built = buildEntries(latestRows, latestListings, latestTimeline);
+        setEntries(built);
+        setDirectoryLoaded(true);
+        setLoading(false);
+        setError(null);
+        writeCachedExploreEntries(network, built);
+      } else if (latestListings && !hasInitialCache) {
+        // Fast path for the default "Listed" tab: paint active listings
+        // immediately without waiting on the full name-account GPA scan.
+        const listedPreview: MarketplaceEntry[] = latestListings.map((row) => ({
+          name: row.name,
+          ownerDisplay: bs58.encode(row.listing.seller),
+          registeredAtSlot: 0n,
+          registeredAt: latestTimeline.registeredAtByName.get(row.name) ?? null,
+          listing: {
+            currency: row.listing.currency,
+            price: row.listing.price,
+            listedAtSlot: row.listing.createdAtSlot,
+            listedAt:
+              latestTimeline.listedAtByNameHash.get(bytesToHex(row.listing.nameHash)) ??
+              null,
+          },
+        }));
+        setEntries(listedPreview);
+        setLoading(false);
+      }
+    }
+
+    const namesPromise = ansClient.listNameAccounts().then((rows) => {
+      latestRows = rows;
+      commitIfReady();
+      return rows;
+    });
+
+    const listingsPromise = ansClient.listActiveListings().then((listings) => {
+      latestListings = listings;
+      commitIfReady();
+      return listings;
+    });
+
+    // Non-blocking: enrich timestamps once the Explorer feed arrives.
+    void fetchRegistryTimeline()
+      .then((timeline) => {
+        latestTimeline = timeline;
+        commitIfReady();
       })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+      .catch(() => {
+        // Timeline timestamps are optional; keep on-chain entries as-is.
       });
+
+    void Promise.all([namesPromise, listingsPromise]).catch((err) => {
+      if (cancelled) return;
+      if (!hasInitialCache && !latestListings) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+      setLoading(false);
+      setDirectoryLoaded(true);
+    });
+
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [network, registryStatus.deployed]);
 
   const globalStats = useMemo(() => {
     const owners = new Set(entries.map((e) => e.ownerDisplay)).size;
@@ -184,7 +261,8 @@ export function ExploreView() {
     setSearchParams({ collection: id }, { replace: true });
   }
 
-  const resultLabel = loading
+  const activeLoading = listedOnly ? loading : !directoryLoaded;
+  const resultLabel = activeLoading
     ? "Loading…"
     : listedOnly
       ? `${visible.length.toLocaleString()} listed`
@@ -252,13 +330,13 @@ export function ExploreView() {
         <div className="open-metric">
           <span className="open-metric-label">Registered</span>
           <span className="open-metric-value mono">
-            {loading ? "—" : globalStats.registered.toLocaleString()}
+            {!directoryLoaded ? "—" : globalStats.registered.toLocaleString()}
           </span>
         </div>
         <div className="open-metric">
           <span className="open-metric-label">Owners</span>
           <span className="open-metric-value mono">
-            {loading ? "—" : globalStats.owners.toLocaleString()}
+            {!directoryLoaded ? "—" : globalStats.owners.toLocaleString()}
           </span>
         </div>
         <div className="open-metric">
@@ -326,7 +404,7 @@ export function ExploreView() {
         {collectionFilters.map(({ collection, stats, listed }) => {
           const selected = collection.id === collectionId;
           const count = listedOnly ? listed : stats.registered;
-          const empty = !loading && count === 0 && collection.id !== "all";
+          const empty = !activeLoading && count === 0 && collection.id !== "all";
           return (
             <button
               key={collection.id}
@@ -339,7 +417,7 @@ export function ExploreView() {
             >
               <span>{collection.title}</span>
               <span className="collection-tab-count mono">
-                {loading
+                {activeLoading
                   ? "—"
                   : listedOnly
                     ? listed.toLocaleString()
@@ -370,7 +448,7 @@ export function ExploreView() {
                 Switch to Testnet →
               </button>
             </p>
-          ) : loading ? (
+          ) : activeLoading ? (
             <p className="hig-empty-row">Scanning on-chain name accounts…</p>
           ) : visible.length === 0 ? (
             <p className="hig-empty-row">
