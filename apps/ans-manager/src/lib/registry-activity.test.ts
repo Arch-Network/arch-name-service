@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import bs58 from "bs58";
 import { setActiveNetwork } from "./network";
 import {
+  clearCachedRecentNames,
   fetchRecentRegistrations,
   fetchRegistryTimeline,
   orderNamesByRegistration,
+  readCachedRecentNames,
+  writeCachedRecentNames,
 } from "./registry-activity";
 
 const ANS_PROGRAM_HEX =
@@ -116,6 +120,91 @@ describe("fetchRegistryTimeline", () => {
     await fetchRegistryTimeline({ pages: 3 });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("extracts base58 ownerDisplay from instruction accounts or fee_payer", async () => {
+    const ownerHex =
+      "786fbe3257bceb51a07e4f1b26f1c76ea31fc8698f7cef782c42f6b7a64b1681";
+    const expectedB58 = bs58.encode(
+      Uint8Array.from(ownerHex.match(/.{2}/g)!.map((b) => parseInt(b, 16))),
+    );
+    stubExplorer([
+      {
+        txid: "reg-1504king",
+        created_at: "2026-07-31T11:51:25Z",
+        status: "Processed",
+        data: {
+          message: {
+            account_keys: [ownerHex, "00".repeat(32)],
+            instructions: [
+              { program_id: ANS_PROGRAM_HEX, data: REGISTER_1504KING, accounts: [0, 1] },
+            ],
+          },
+        },
+      },
+      {
+        txid: "reg-matt",
+        created_at: "2026-07-30T10:42:26Z",
+        status: "Processed",
+        fee_payer: ownerHex,
+        data: {
+          message: {
+            instructions: [{ program_id: ANS_PROGRAM_HEX, data: REGISTER_MATT }],
+          },
+        },
+      },
+    ]);
+
+    const timeline = await fetchRegistryTimeline({ pages: 1 });
+
+    expect(timeline.registrations.map((r) => r.ownerDisplay)).toEqual([
+      expectedB58,
+      expectedB58,
+    ]);
+  });
+
+  it("stops paging once stopAfterRegistrations is met even on a full page", async () => {
+    const fetchMock = stubExplorer([
+      row({
+        txid: "reg-1504king",
+        createdAt: "2026-07-31T11:51:25Z",
+        data: REGISTER_1504KING,
+      }),
+      row({ txid: "reg-matt", createdAt: "2026-07-30T10:42:26Z", data: REGISTER_MATT }),
+    ]);
+
+    const timeline = await fetchRegistryTimeline({
+      pages: 3,
+      pageSize: 2,
+      stopAfterRegistrations: 2,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(timeline.registrations).toHaveLength(2);
+  });
+});
+
+describe("recent registrations cache", () => {
+  beforeEach(() => {
+    clearCachedRecentNames();
+    localStorage.clear();
+  });
+
+  it("persists and isolates snapshots per network", () => {
+    expect(readCachedRecentNames("mainnet")).toBeNull();
+    writeCachedRecentNames("mainnet", {
+      recent: [{ name: "nvidia.arch", ownerDisplay: "978k...", registeredAt: 1234 }],
+      totalNames: 285,
+    });
+
+    // Clear in-memory cache to verify localStorage hydration.
+    clearCachedRecentNames("mainnet");
+
+    expect(readCachedRecentNames("mainnet")).toEqual({
+      recent: [{ name: "nvidia.arch", ownerDisplay: "978k...", registeredAt: 1234 }],
+      totalNames: 285,
+    });
+    expect(readCachedRecentNames("testnet")).toBeNull();
   });
 });
 

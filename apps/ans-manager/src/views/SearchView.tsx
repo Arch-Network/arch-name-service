@@ -20,6 +20,8 @@ import {
   EMPTY_REGISTRY_TIMELINE,
   fetchRegistryTimeline,
   orderNamesByRegistration,
+  readCachedRecentNames,
+  writeCachedRecentNames,
 } from "../lib/registry-activity";
 import { loadNameProfile } from "../lib/name-profile";
 import {
@@ -73,12 +75,17 @@ export function SearchView() {
   const [showMore, setShowMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [recent, setRecent] = useState<RecentName[]>([]);
-  const [totalNames, setTotalNames] = useState<number | null>(null);
-  const [recentLoading, setRecentLoading] = useState(true);
-  const [recentError, setRecentError] = useState<string | null>(null);
   const network = getActiveNetwork();
   const registryStatus = getActiveRegistryStatus(network);
+  const initialCache = registryStatus.deployed ? readCachedRecentNames(network) : null;
+  const [recent, setRecent] = useState<RecentName[]>(() => initialCache?.recent ?? []);
+  const [totalNames, setTotalNames] = useState<number | null>(
+    () => initialCache?.totalNames ?? null,
+  );
+  const [recentLoading, setRecentLoading] = useState(
+    () => registryStatus.deployed && initialCache === null,
+  );
+  const [recentError, setRecentError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!registryStatus.deployed) {
@@ -90,33 +97,74 @@ export function SearchView() {
     }
     let cancelled = false;
     let first = true;
+    const hasInitialCache = readCachedRecentNames(network) !== null;
 
     async function load() {
       const isFirst = first;
       first = false;
       if (!isFirst && document.hidden) return;
-      if (isFirst) {
+      if (isFirst && !hasInitialCache) {
         setRecentLoading(true);
         setRecentError(null);
       }
+
+      let onChainSettled = false;
+      let paintedFromFeed = false;
+
+      // Fast path: 1 small Explorer REST page (~30 rows) already carries the
+      // newest registrations, timestamps, and registrant keys — render them
+      // immediately without waiting on a full get_program_accounts scan.
+      const timelinePromise = fetchRegistryTimeline({
+        pages: 2,
+        pageSize: 30,
+        stopAfterRegistrations: RECENT_LIMIT,
+      })
+        .then((timeline) => {
+          if (!cancelled && !onChainSettled && timeline.registrations.length > 0) {
+            const fastRows: RecentName[] = timeline.registrations
+              .slice(0, RECENT_LIMIT)
+              .map((reg) => ({
+                name: reg.name,
+                ownerDisplay: reg.ownerDisplay ?? "",
+                registeredAt: reg.at,
+              }));
+            paintedFromFeed = true;
+            setRecent(fastRows);
+            setRecentError(null);
+            setRecentLoading(false);
+          }
+          return timeline;
+        })
+        .catch(() => EMPTY_REGISTRY_TIMELINE);
+
+      // Authoritative pass: reconcile current owners (in case a name was
+      // transferred since registration), backfill if the feed window was short,
+      // and populate the total registered count.
       try {
         const [rows, timeline] = await Promise.all([
           ansClient.listNameAccounts(),
-          fetchRegistryTimeline().catch(() => EMPTY_REGISTRY_TIMELINE),
+          timelinePromise,
         ]);
+        onChainSettled = true;
         if (cancelled) return;
         const named = rows.map((entry) => ({
           name: entry.name,
           ownerDisplay: bs58.encode(entry.account.owner),
           registeredAt: timeline.registeredAtByName.get(entry.name) ?? null,
         }));
-        setRecent(
-          orderNamesByRegistration(named, timeline.registeredAtByName, RECENT_LIMIT),
+        const ordered = orderNamesByRegistration(
+          named,
+          timeline.registeredAtByName,
+          RECENT_LIMIT,
         );
+        setRecent(ordered);
         setTotalNames(rows.length);
         setRecentError(null);
+        writeCachedRecentNames(network, { recent: ordered, totalNames: rows.length });
       } catch (err) {
-        if (cancelled || !isFirst) return;
+        onChainSettled = true;
+        await timelinePromise;
+        if (cancelled || !isFirst || paintedFromFeed || hasInitialCache) return;
         setRecentError(err instanceof Error ? err.message : String(err));
       } finally {
         if (!cancelled && isFirst) setRecentLoading(false);
@@ -129,7 +177,7 @@ export function SearchView() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [network, registryStatus.deployed]);
 
   async function onSearch(event: React.FormEvent) {
     event.preventDefault();
@@ -370,9 +418,11 @@ export function SearchView() {
                           {formatAge(entry.registeredAt)}
                         </time>
                       ) : null}
-                      <span className="recent-row-owner mono" title={entry.ownerDisplay}>
-                        {shortArchAddress(entry.ownerDisplay)}
-                      </span>
+                      {entry.ownerDisplay ? (
+                        <span className="recent-row-owner mono" title={entry.ownerDisplay}>
+                          {shortArchAddress(entry.ownerDisplay)}
+                        </span>
+                      ) : null}
                       <span className="row-chevron" aria-hidden="true">›</span>
                     </span>
                   </Link>

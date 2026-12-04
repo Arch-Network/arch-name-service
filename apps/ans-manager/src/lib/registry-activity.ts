@@ -18,12 +18,14 @@ import {
   canonicalizeName,
 } from "@arch-network/ans-sdk";
 import { decodeArchAddress, encodeArchAddress } from "./ans";
-import { getActiveManifest, getActiveRegistryStatus } from "./network";
+import { getActiveManifest, getActiveRegistryStatus, type AnsNetwork } from "./network";
 import {
-  decodeAnsInstructions,
+  decodeAnsInstructionsWithAccounts,
+  explorerAccountKeyHex,
   explorerCreatedAt,
   fetchTransactionRows,
   isFailedStatus,
+  type ExplorerTxRow,
 } from "./explorer-tx";
 
 export type RegistrationEvent = {
@@ -33,6 +35,19 @@ export type RegistrationEvent = {
   createdAt: string | null;
   /** Epoch ms, or null when the row carried no parseable timestamp. */
   at: number | null;
+  /** Base58 registrant address from the transaction, when present. */
+  ownerDisplay: string | null;
+};
+
+export type CachedRecentName = {
+  name: string;
+  ownerDisplay: string;
+  registeredAt: number | null;
+};
+
+export type RecentNamesSnapshot = {
+  recent: CachedRecentName[];
+  totalNames: number | null;
 };
 
 export type RegistryTimeline = {
@@ -47,11 +62,88 @@ export type RegistryTimeline = {
 /** Two pages (200 txs) covers days of testnet activity; enough for recency. */
 const DEFAULT_PAGES = 2;
 const PAGE_SIZE = 100;
+const RECENT_CACHE_PREFIX = "ans-recent-registrations-v1:";
+const recentMemoryCache = new Map<AnsNetwork, RecentNamesSnapshot>();
 
 function toEpochMs(createdAt: string | null): number | null {
   if (!createdAt) return null;
   const parsed = Date.parse(createdAt);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+function registrantDisplay(row: ExplorerTxRow, accounts: number[]): string | null {
+  const hex =
+    explorerAccountKeyHex(row, accounts[0]) ??
+    (typeof row.fee_payer === "string" && /^[0-9a-fA-F]{64}$/.test(row.fee_payer)
+      ? row.fee_payer
+      : null);
+  if (!hex) return null;
+  try {
+    return encodeArchAddress(decodeArchAddress(hex));
+  } catch {
+    return null;
+  }
+}
+
+/** Read the last-known recent registrations for `network` (memory, then localStorage). */
+export function readCachedRecentNames(network: AnsNetwork): RecentNamesSnapshot | null {
+  const inMemory = recentMemoryCache.get(network);
+  if (inMemory) return inMemory;
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(`${RECENT_CACHE_PREFIX}${network}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RecentNamesSnapshot>;
+    if (!Array.isArray(parsed.recent)) return null;
+    const recent: CachedRecentName[] = [];
+    for (const item of parsed.recent) {
+      if (
+        item &&
+        typeof item.name === "string" &&
+        typeof item.ownerDisplay === "string" &&
+        (item.registeredAt === null || typeof item.registeredAt === "number")
+      ) {
+        recent.push({
+          name: item.name,
+          ownerDisplay: item.ownerDisplay,
+          registeredAt: item.registeredAt,
+        });
+      }
+    }
+    const totalNames =
+      typeof parsed.totalNames === "number" && Number.isFinite(parsed.totalNames)
+        ? parsed.totalNames
+        : null;
+    const snapshot: RecentNamesSnapshot = { recent, totalNames };
+    recentMemoryCache.set(network, snapshot);
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
+
+/** Persist the latest registrations snapshot for instant subsequent renders. */
+export function writeCachedRecentNames(
+  network: AnsNetwork,
+  snapshot: RecentNamesSnapshot,
+): void {
+  recentMemoryCache.set(network, snapshot);
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(`${RECENT_CACHE_PREFIX}${network}`, JSON.stringify(snapshot));
+    }
+  } catch {
+    // Private browsing or quota errors must never block the UI.
+  }
+}
+
+/** Clear in-memory recent cache (primarily for tests). */
+export function clearCachedRecentNames(network?: AnsNetwork): void {
+  if (network) {
+    recentMemoryCache.delete(network);
+  } else {
+    recentMemoryCache.clear();
+  }
 }
 
 /** The ANS program account, base58, as the Explorer addresses it. */
@@ -72,12 +164,17 @@ export const EMPTY_REGISTRY_TIMELINE: RegistryTimeline = {
  * letting it set the order would show a name that does not exist.
  */
 export async function fetchRegistryTimeline(
-  opts: { pages?: number } = {},
+  opts: { pages?: number; pageSize?: number; stopAfterRegistrations?: number } = {},
 ): Promise<RegistryTimeline> {
   if (!getActiveRegistryStatus().deployed) {
     return EMPTY_REGISTRY_TIMELINE;
   }
   const pages = Math.max(1, Math.floor(opts.pages ?? DEFAULT_PAGES));
+  const pageSize = Math.min(Math.max(1, Math.floor(opts.pageSize ?? PAGE_SIZE)), PAGE_SIZE);
+  const stopAfter =
+    opts.stopAfterRegistrations !== undefined
+      ? Math.max(1, Math.floor(opts.stopAfterRegistrations))
+      : null;
   const address = programAccountAddress();
   const programIdHex = getActiveManifest().programId.toLowerCase();
 
@@ -88,7 +185,7 @@ export async function fetchRegistryTimeline(
 
   for (let page = 1; page <= pages; page++) {
     const rows = await fetchTransactionRows(address, {
-      limit: PAGE_SIZE,
+      limit: pageSize,
       page,
       context: "registry activity",
     });
@@ -98,14 +195,23 @@ export async function fetchRegistryTimeline(
       if (!txid) continue;
       const createdAt = explorerCreatedAt(row);
       const at = toEpochMs(createdAt);
-      for (const ix of decodeAnsInstructions(row, programIdHex)) {
+      for (const { instruction: ix, accounts } of decodeAnsInstructionsWithAccounts(
+        row,
+        programIdHex,
+      )) {
         // ReclaimExpired re-registers a lapsed name, so it starts a new tenure.
         if (ix.kind === "Register" || ix.kind === "ReclaimExpired") {
           const name = canonicalizeName(`${ix.label}.arch`);
           // Rows arrive newest first, so the first sighting is the current one.
           if (seenNames.has(name)) continue;
           seenNames.add(name);
-          registrations.push({ name, txid, createdAt, at });
+          registrations.push({
+            name,
+            txid,
+            createdAt,
+            at,
+            ownerDisplay: registrantDisplay(row, accounts),
+          });
           if (at !== null) registeredAtByName.set(name, at);
         } else if (ix.kind === "ListName") {
           const key = bytesToHex(ix.nameHash);
@@ -115,7 +221,8 @@ export async function fetchRegistryTimeline(
         }
       }
     }
-    if (rows.length < PAGE_SIZE) break;
+    if (rows.length < pageSize) break;
+    if (stopAfter !== null && registrations.length >= stopAfter) break;
   }
 
   return { registrations, registeredAtByName, listedAtByNameHash };

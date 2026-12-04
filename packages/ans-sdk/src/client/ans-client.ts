@@ -97,6 +97,7 @@ export function selectRecentNames(
 export class AnsClient {
   readonly programId: ArchAddress;
   readonly registryConfigAddress: ArchAddress;
+  private inflightListNames: Promise<Array<{ name: string; account: NameAccount }>> | null = null;
 
   constructor(
     readonly manifest: AnsDeploymentManifest,
@@ -381,6 +382,17 @@ export class AnsClient {
    * checks. Shared by ownership and "recent registrations" scans.
    */
   async listNameAccounts(): Promise<Array<{ name: string; account: NameAccount }>> {
+    if (this.inflightListNames) return this.inflightListNames;
+    const request = this.fetchNameAccountsUncached().finally(() => {
+      this.inflightListNames = null;
+    });
+    this.inflightListNames = request;
+    return request;
+  }
+
+  private async fetchNameAccountsUncached(): Promise<
+    Array<{ name: string; account: NameAccount }>
+  > {
     if (!this.transport.getProgramAccounts) {
       throw new AnsError("CodecError", "transport does not support getProgramAccounts");
     }

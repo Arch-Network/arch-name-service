@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { selectRecentNames } from "../src/client/ans-client.js";
+import { describe, expect, it, vi } from "vitest";
+import { AnsClient, selectRecentNames } from "../src/client/ans-client.js";
+import { TESTNET_MANIFEST } from "../src/config/testnet.js";
+import type { AnsTransport } from "../src/transport/types.js";
 import type { NameAccount } from "../src/types.js";
 
 function name(label: string, slot: bigint): { name: string; account: NameAccount } {
@@ -48,5 +50,27 @@ describe("selectRecentNames", () => {
       "brian.arch",
       "alice.arch",
     ]);
+  });
+});
+
+describe("AnsClient.listNameAccounts deduplication", () => {
+  it("coalesces concurrent listNameAccounts calls into one getProgramAccounts RPC", async () => {
+    const getProgramAccounts = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+      return [];
+    });
+    const transport: AnsTransport = {
+      readAccountInfo: vi.fn(),
+      getProgramAccounts,
+      getCurrentSlot: vi.fn(),
+      getBestBlockHash: vi.fn(),
+      sendTransaction: vi.fn(),
+      getProcessedTransaction: vi.fn(),
+    };
+    const client = new AnsClient(TESTNET_MANIFEST, transport);
+
+    await Promise.all([client.listNameAccounts(), client.listNameAccounts()]);
+
+    expect(getProgramAccounts).toHaveBeenCalledTimes(1);
   });
 });

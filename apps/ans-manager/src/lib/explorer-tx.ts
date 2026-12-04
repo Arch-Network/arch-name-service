@@ -21,7 +21,11 @@ export const EXPLORER_BASE = (import.meta.env.VITE_EXPLORER_URL ?? "/rest/mainne
 /** Explorer caps a page at 100 rows. */
 const MAX_PAGE_SIZE = 100;
 
-export type ExplorerInstruction = { program_id?: unknown; data?: unknown };
+export type ExplorerInstruction = {
+  program_id?: unknown;
+  data?: unknown;
+  accounts?: unknown;
+};
 
 export type ExplorerTxRow = {
   txid?: unknown;
@@ -29,8 +33,9 @@ export type ExplorerTxRow = {
   createdAt?: unknown;
   block_height?: unknown;
   blockHeight?: unknown;
+  fee_payer?: unknown;
   status?: unknown;
-  data?: { message?: { instructions?: unknown } };
+  data?: { message?: { account_keys?: unknown; instructions?: unknown } };
 };
 
 /** The Explorer reports failures as `{ Failed: reason }` and successes as a string. */
@@ -70,20 +75,53 @@ export function ansInstructionPayloads(
   return out;
 }
 
-/** Decoded ANS instructions in this row; non-ANS payloads are skipped. */
-export function decodeAnsInstructions(
+export type DecodedAnsInstruction = {
+  instruction: NameInstruction;
+  /** Account-key indices referenced by this instruction, when present. */
+  accounts: number[];
+};
+
+/** Decoded ANS instructions in this row with their account indices; non-ANS payloads are skipped. */
+export function decodeAnsInstructionsWithAccounts(
   row: ExplorerTxRow,
   programIdHex: string,
-): NameInstruction[] {
-  const out: NameInstruction[] = [];
-  for (const payload of ansInstructionPayloads(row, programIdHex)) {
+): DecodedAnsInstruction[] {
+  const raw = row.data?.message?.instructions;
+  const instructions = Array.isArray(raw) ? (raw as ExplorerInstruction[]) : [];
+  const wanted = programIdHex.toLowerCase();
+  const out: DecodedAnsInstruction[] = [];
+  for (const ix of instructions) {
+    if (typeof ix.program_id !== "string" || ix.program_id.toLowerCase() !== wanted) {
+      continue;
+    }
+    if (typeof ix.data !== "string") continue;
     try {
-      out.push(decodeInstruction(hexToBytes(payload)));
+      const accounts = Array.isArray(ix.accounts)
+        ? ix.accounts.filter((n): n is number => typeof n === "number" && Number.isInteger(n))
+        : [];
+      out.push({ instruction: decodeInstruction(hexToBytes(ix.data)), accounts });
     } catch {
       // Not an ANS instruction (or a newer encoding this build cannot read).
     }
   }
   return out;
+}
+
+/** Decoded ANS instructions in this row; non-ANS payloads are skipped. */
+export function decodeAnsInstructions(
+  row: ExplorerTxRow,
+  programIdHex: string,
+): NameInstruction[] {
+  return decodeAnsInstructionsWithAccounts(row, programIdHex).map((item) => item.instruction);
+}
+
+/** 64-char hex pubkey at `index` in the transaction's `account_keys`, or null. */
+export function explorerAccountKeyHex(row: ExplorerTxRow, index: number | undefined): string | null {
+  if (typeof index !== "number" || index < 0) return null;
+  const keys = row.data?.message?.account_keys;
+  if (!Array.isArray(keys)) return null;
+  const key = keys[index];
+  return typeof key === "string" && /^[0-9a-fA-F]{64}$/.test(key) ? key : null;
 }
 
 /**
