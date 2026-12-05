@@ -64,6 +64,11 @@ export function describeAnsInstruction(ix: NameInstruction): ActivityAction {
       return { title: "Registry initialized", detail: null };
     case "UpdateConfig":
       return { title: "Registry config updated", detail: null };
+    case "SetPricing":
+      return {
+        title: "Registration pricing updated",
+        detail: ix.feesEnabled ? "fees enabled" : "fees disabled",
+      };
   }
 }
 

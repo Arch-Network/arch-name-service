@@ -271,3 +271,31 @@ fn text_records_use_key_hashed_pdas_and_validate_shape() {
         Err(AnsError::InvalidTextRecord)
     );
 }
+
+#[test]
+fn pricing_config_codec_and_derivation_round_trip() {
+    use ans_protocol::{
+        derive::{derive_config_address, derive_pricing_address},
+        state::{decode_state, encode_state, PricingConfig, PRICING_CONFIG_DISCRIMINATOR},
+    };
+
+    let pricing = PricingConfig {
+        header: AccountHeader::initialized(PRICING_CONFIG_DISCRIMINATOR),
+        network_id: 1,
+        usdt_mint: [10; 32],
+        usdt_treasury_ata: [11; 32],
+        usdt_fee: 5_000_000,
+        abtc_mint: [12; 32],
+        abtc_treasury_ata: [13; 32],
+        abtc_fee: 5_000,
+        fees_enabled: true,
+    };
+    let encoded = encode_state(&pricing);
+    let decoded: PricingConfig = decode_state(&encoded).unwrap();
+    assert_eq!(decoded, pricing);
+    decoded.header.validate(PRICING_CONFIG_DISCRIMINATOR).unwrap();
+
+    let pricing_addr = derive_pricing_address(PROGRAM_ID, 1, ".arch");
+    assert_ne!(pricing_addr, derive_config_address(PROGRAM_ID, 1, ".arch"));
+    assert_ne!(pricing_addr, derive_pricing_address(PROGRAM_ID, 2, ".arch"));
+}

@@ -36,7 +36,17 @@ export type NameInstruction =
   | { kind: "BuyName"; nameHash: Uint8Array }
   | { kind: "MakeOffer"; nameHash: Uint8Array; currency: QuoteCurrency; price: bigint }
   | { kind: "CancelOffer"; nameHash: Uint8Array }
-  | { kind: "AcceptOffer"; nameHash: Uint8Array; buyer: ArchAddress };
+  | { kind: "AcceptOffer"; nameHash: Uint8Array; buyer: ArchAddress }
+  | {
+      kind: "SetPricing";
+      usdtMint: ArchAddress;
+      usdtTreasuryAta: ArchAddress;
+      usdtFee: bigint;
+      abtcMint: ArchAddress;
+      abtcTreasuryAta: ArchAddress;
+      abtcFee: bigint;
+      feesEnabled: boolean;
+    };
 
 const RECORD_TYPES: RecordType[] = ["ArchOwner", "BitcoinTaproot", "TokenAta", "Text"];
 const QUOTE_CURRENCIES: QuoteCurrency[] = ["Arch", "Btc"];
@@ -132,6 +142,17 @@ export function encodeInstruction(ix: NameInstruction): Uint8Array {
       return writer.u8(14).pubkey(ix.nameHash).finish();
     case "AcceptOffer":
       return writer.u8(15).pubkey(ix.nameHash).pubkey(ix.buyer).finish();
+    case "SetPricing":
+      return writer
+        .u8(16)
+        .pubkey(ix.usdtMint)
+        .pubkey(ix.usdtTreasuryAta)
+        .u64(ix.usdtFee)
+        .pubkey(ix.abtcMint)
+        .pubkey(ix.abtcTreasuryAta)
+        .u64(ix.abtcFee)
+        .bool(ix.feesEnabled)
+        .finish();
   }
 }
 
@@ -244,6 +265,18 @@ export function decodeInstruction(data: Uint8Array): NameInstruction {
         kind: "AcceptOffer",
         nameHash: reader.pubkey(),
         buyer: reader.pubkey(),
+      };
+      break;
+    case 16:
+      ix = {
+        kind: "SetPricing",
+        usdtMint: reader.pubkey(),
+        usdtTreasuryAta: reader.pubkey(),
+        usdtFee: reader.u64(),
+        abtcMint: reader.pubkey(),
+        abtcTreasuryAta: reader.pubkey(),
+        abtcFee: reader.u64(),
+        feesEnabled: reader.bool(),
       };
       break;
     default:

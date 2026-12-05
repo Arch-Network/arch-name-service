@@ -162,6 +162,9 @@ export const ansClient = {
   fetchRegistryConfig: async (
     ...args: Parameters<AnsClient["fetchRegistryConfig"]>
   ) => getAnsClient().fetchRegistryConfig(...args),
+  fetchPricingConfig: async (
+    ...args: Parameters<AnsClient["fetchPricingConfig"]>
+  ) => getAnsClient().fetchPricingConfig(...args),
   fetchNameAccount: async (...args: Parameters<AnsClient["fetchNameAccount"]>) =>
     getAnsClient().fetchNameAccount(...args),
   resolveOwner: async (...args: Parameters<AnsClient["resolveOwner"]>) =>

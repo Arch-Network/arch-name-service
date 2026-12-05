@@ -24,12 +24,13 @@
     {
       "name": "register",
       "discriminator": [1],
-      "docs": ["Permanently register a .arch label for the signer."],
+      "docs": ["Permanently register a .arch label for the signer (optional USDT/aBTC fee accounts when pricing is enabled)."],
       "accounts": [
         { "name": "owner", "writable": true, "signer": true },
         { "name": "config" },
         { "name": "name_account", "writable": true },
-        { "name": "system_program" }
+        { "name": "system_program" },
+        { "name": "pricing_config" }
       ],
       "args": [
         { "name": "label", "type": "string" },
@@ -139,12 +140,36 @@
         { "name": "paused", "type": { "option": "bool" } },
         { "name": "grace_period_slots", "type": { "option": "u64" } }
       ]
+    },
+    {
+      "name": "set_pricing",
+      "discriminator": [16],
+      "docs": ["Configure flat-rate USDT and/or aBTC registration fees (namespace_authority only)."],
+      "accounts": [
+        { "name": "authority", "writable": true, "signer": true },
+        { "name": "config" },
+        { "name": "pricing_config", "writable": true },
+        { "name": "system_program" }
+      ],
+      "args": [
+        { "name": "usdt_mint", "type": "pubkey" },
+        { "name": "usdt_treasury_ata", "type": "pubkey" },
+        { "name": "usdt_fee", "type": "u64" },
+        { "name": "abtc_mint", "type": "pubkey" },
+        { "name": "abtc_treasury_ata", "type": "pubkey" },
+        { "name": "abtc_fee", "type": "u64" },
+        { "name": "fees_enabled", "type": "bool" }
+      ]
     }
   ],
   "accounts": [
     {
       "name": "RegistryConfig",
       "discriminator": [65, 78, 83, 67, 70, 71, 48, 49]
+    },
+    {
+      "name": "PricingConfig",
+      "discriminator": [65, 78, 83, 80, 82, 73, 67, 49]
     },
     {
       "name": "NameAccount",
@@ -299,6 +324,23 @@
           { "name": "primary_name_hash", "type": "pubkey" },
           { "name": "binding_nonce", "type": "u64" },
           { "name": "updated_at_slot", "type": "u64" }
+        ]
+      }
+    },
+    {
+      "name": "PricingConfig",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "header", "type": { "defined": { "name": "AccountHeader" } } },
+          { "name": "network_id", "type": "u32" },
+          { "name": "usdt_mint", "type": "pubkey" },
+          { "name": "usdt_treasury_ata", "type": "pubkey" },
+          { "name": "usdt_fee", "type": "u64" },
+          { "name": "abtc_mint", "type": "pubkey" },
+          { "name": "abtc_treasury_ata", "type": "pubkey" },
+          { "name": "abtc_fee", "type": "u64" },
+          { "name": "fees_enabled", "type": "bool" }
         ]
       }
     }

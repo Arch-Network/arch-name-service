@@ -2,16 +2,16 @@ use std::{env, fs, path::PathBuf};
 
 use ans_protocol::{
     derive::{
-        derive_config_address, derive_name_address, derive_record_address, derive_reverse_address,
-        namespace_hash,
+        derive_config_address, derive_name_address, derive_pricing_address, derive_record_address,
+        derive_reverse_address, namespace_hash,
     },
     name::{canonicalize_name, name_hash},
     resolve::{resolve_owner, resolve_primary, resolve_record, AccountAt},
     state::{
-        encode_state, AccountHeader, BitcoinNetwork, NameAccount, RecordAccount, RecordType,
-        RecordValue, RegistryConfig, ReverseAccount, TokenProgramConfig,
-        NAME_ACCOUNT_DISCRIMINATOR, RECORD_ACCOUNT_DISCRIMINATOR, REGISTRY_CONFIG_DISCRIMINATOR,
-        REVERSE_ACCOUNT_DISCRIMINATOR,
+        encode_state, AccountHeader, BitcoinNetwork, NameAccount, PricingConfig, RecordAccount,
+        RecordType, RecordValue, RegistryConfig, ReverseAccount, TokenProgramConfig,
+        NAME_ACCOUNT_DISCRIMINATOR, PRICING_CONFIG_DISCRIMINATOR, RECORD_ACCOUNT_DISCRIMINATOR,
+        REGISTRY_CONFIG_DISCRIMINATOR, REVERSE_ACCOUNT_DISCRIMINATOR,
     },
     validate::{derive_token_ata, encode_taproot_address},
     NameInstruction,
@@ -45,6 +45,7 @@ struct NameFixtures {
 #[derive(Serialize)]
 struct DerivationFixtures {
     config: String,
+    pricing: String,
     name: String,
     record_arch_owner: String,
     reverse: String,
@@ -54,6 +55,7 @@ struct DerivationFixtures {
 #[derive(Serialize)]
 struct AccountFixtures {
     registry_config: String,
+    pricing_config: String,
     name_account: String,
     record_account: String,
     reverse_account: String,
@@ -67,6 +69,7 @@ struct InstructionFixtures {
     set_record_arch_owner: String,
     set_primary: String,
     clear_primary: String,
+    set_pricing: String,
 }
 
 #[derive(Serialize)]
@@ -116,11 +119,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         binding_nonce: 8,
         updated_at_slot: 120,
     };
+    let pricing = PricingConfig {
+        header: AccountHeader::initialized(PRICING_CONFIG_DISCRIMINATOR),
+        network_id: config.network_id,
+        usdt_mint: [0x11; 32],
+        usdt_treasury_ata: [0x12; 32],
+        usdt_fee: 5_000_000,
+        abtc_mint: [0x21; 32],
+        abtc_treasury_ata: [0x22; 32],
+        abtc_fee: 5_000,
+        fees_enabled: true,
+    };
 
     let config_at = AccountAt {
         address: derive_config_address(PROGRAM_ID, config.network_id, &config.namespace),
         state: config.clone(),
     };
+    let pricing_address = derive_pricing_address(PROGRAM_ID, config.network_id, &config.namespace);
     let name_at = AccountAt {
         address: derive_name_address(PROGRAM_ID, ".arch", hash),
         state: name.clone(),
@@ -169,6 +184,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         derivations: DerivationFixtures {
             config: hex(&config_at.address),
+            pricing: hex(&pricing_address),
             name: hex(&name_at.address),
             record_arch_owner: hex(&record_at.address),
             reverse: hex(&reverse_at.address),
@@ -176,6 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         accounts: AccountFixtures {
             registry_config: hex(&encode_state(&config)),
+            pricing_config: hex(&encode_state(&pricing)),
             name_account: hex(&encode_state(&name)),
             record_account: hex(&encode_state(&record)),
             reverse_account: hex(&encode_state(&reverse)),
@@ -201,6 +218,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })?),
             set_primary: hex(&to_vec(&NameInstruction::SetPrimary { name_hash: hash })?),
             clear_primary: hex(&to_vec(&NameInstruction::ClearPrimary)?),
+            set_pricing: hex(&to_vec(&NameInstruction::SetPricing {
+                usdt_mint: [0x11; 32],
+                usdt_treasury_ata: [0x12; 32],
+                usdt_fee: 5_000_000,
+                abtc_mint: [0x21; 32],
+                abtc_treasury_ata: [0x22; 32],
+                abtc_fee: 5_000,
+                fees_enabled: true,
+            })?),
         },
         resolution: ResolutionFixtures {
             owner_active_ok,

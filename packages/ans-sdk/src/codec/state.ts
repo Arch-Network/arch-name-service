@@ -2,6 +2,7 @@ import {
   LISTING_ACCOUNT_DISCRIMINATOR,
   NAME_ACCOUNT_DISCRIMINATOR,
   OFFER_ACCOUNT_DISCRIMINATOR,
+  PRICING_CONFIG_DISCRIMINATOR,
   RECORD_ACCOUNT_DISCRIMINATOR,
   REGISTRY_CONFIG_DISCRIMINATOR,
   REVERSE_ACCOUNT_DISCRIMINATOR,
@@ -15,6 +16,7 @@ import type {
   ListingAccount,
   NameAccount,
   OfferAccount,
+  PricingConfig,
   QuoteCurrency,
   RecordAccount,
   RecordType,
@@ -302,6 +304,38 @@ export function decodeOfferAccount(data: Uint8Array): OfferAccount {
   return offer;
 }
 
+export function encodePricingConfig(pricing: PricingConfig): Uint8Array {
+  const writer = new BorshWriter();
+  encodeHeader(pricing.header, writer);
+  writer
+    .u32(pricing.networkId)
+    .pubkey(pricing.usdtMint)
+    .pubkey(pricing.usdtTreasuryAta)
+    .u64(pricing.usdtFee)
+    .pubkey(pricing.abtcMint)
+    .pubkey(pricing.abtcTreasuryAta)
+    .u64(pricing.abtcFee)
+    .bool(pricing.feesEnabled);
+  return writer.finish();
+}
+
+export function decodePricingConfig(data: Uint8Array): PricingConfig {
+  const reader = new BorshReader(data);
+  const pricing: PricingConfig = {
+    header: decodeHeader(reader),
+    networkId: reader.u32(),
+    usdtMint: reader.pubkey(),
+    usdtTreasuryAta: reader.pubkey(),
+    usdtFee: reader.u64(),
+    abtcMint: reader.pubkey(),
+    abtcTreasuryAta: reader.pubkey(),
+    abtcFee: reader.u64(),
+    feesEnabled: reader.bool(),
+  };
+  reader.finish();
+  return pricing;
+}
+
 export function initializedHeader(discriminator: Uint8Array): AccountHeader {
   return {
     discriminator: Uint8Array.from(discriminator),
@@ -314,6 +348,7 @@ export {
   LISTING_ACCOUNT_DISCRIMINATOR,
   NAME_ACCOUNT_DISCRIMINATOR,
   OFFER_ACCOUNT_DISCRIMINATOR,
+  PRICING_CONFIG_DISCRIMINATOR,
   RECORD_ACCOUNT_DISCRIMINATOR,
   REGISTRY_CONFIG_DISCRIMINATOR,
   REVERSE_ACCOUNT_DISCRIMINATOR,

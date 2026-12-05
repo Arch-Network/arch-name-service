@@ -9,6 +9,7 @@ const RECORD_SEED: &[u8] = b"ans:record:v1";
 const REVERSE_SEED: &[u8] = b"ans:reverse:v1";
 const LISTING_SEED: &[u8] = b"ans:listing:v1";
 const OFFER_SEED: &[u8] = b"ans:offer:v1";
+const PRICING_SEED: &[u8] = b"ans:pricing:v1";
 const NAMESPACE_DOMAIN: &[u8] = b"arch-name-service:namespace:v1\0";
 const RECORD_KEY_DOMAIN: &[u8] = b"arch-name-service:record-key:v1\0";
 
@@ -152,6 +153,21 @@ pub fn derive_offer_address(
             &namespace_hash(namespace),
             &name_hash,
             &buyer,
+        ],
+    )
+}
+
+pub fn derive_pricing_address(
+    program_id: ArchAddress,
+    network_id: u32,
+    namespace: &str,
+) -> ArchAddress {
+    derive(
+        program_id,
+        &[
+            PRICING_SEED,
+            &network_id.to_le_bytes(),
+            &namespace_hash(namespace),
         ],
     )
 }

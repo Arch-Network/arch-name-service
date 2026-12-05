@@ -89,6 +89,30 @@ export interface OfferAccount {
   active: boolean;
 }
 
+export type RegistrationPaymentAsset = "Usdt" | "Abtc";
+
+/** Flat-rate registration fee configuration stored in the `ans:pricing:v1` PDA. */
+export interface PricingConfig {
+  header: AccountHeader;
+  networkId: number;
+  usdtMint: ArchAddress;
+  usdtTreasuryAta: ArchAddress;
+  /** Flat registration fee in USDT base units (6 decimals; e.g. 5_000_000n = $5.00). */
+  usdtFee: bigint;
+  abtcMint: ArchAddress;
+  abtcTreasuryAta: ArchAddress;
+  /** Flat registration fee in aBTC base units (8 decimals / satoshis). */
+  abtcFee: bigint;
+  feesEnabled: boolean;
+}
+
+export interface RegistrationPaymentAccounts {
+  payerAta: ArchAddress;
+  treasuryAta: ArchAddress;
+  mint: ArchAddress;
+  tokenProgramId?: ArchAddress;
+}
+
 export interface AccountAt<T> {
   address: ArchAddress;
   state: T;

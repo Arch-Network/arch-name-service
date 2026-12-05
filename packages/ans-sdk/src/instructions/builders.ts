@@ -8,6 +8,7 @@ import {
   deriveListingAddress,
   deriveNameAddress,
   deriveOfferAddress,
+  derivePricingAddress,
   deriveRecordAddressFor,
   deriveReverseAddress,
 } from "../derive.js";
@@ -18,6 +19,7 @@ import type {
   QuoteCurrency,
   RecordType,
   RecordValue,
+  RegistrationPaymentAccounts,
 } from "../types.js";
 
 function meta(pubkey: ArchAddress, isSigner: boolean, isWritable: boolean) {
@@ -31,24 +33,85 @@ export function buildRegisterInstruction(params: {
   namespace: string;
   label: string;
   durationSlots?: bigint;
+  pricingConfig?: ArchAddress;
+  networkId?: number;
+  payment?: RegistrationPaymentAccounts;
 }): BuiltInstruction {
   // The encoded label must match the label the PDA was derived from, so both
   // come from one canonicalization pass.
   const label = canonicalizeLabel(params.label);
   const hash = nameHash(`${label}.arch`);
   const nameAccount = deriveNameAddress(params.programId, params.namespace, hash);
+  const pricingConfig =
+    params.pricingConfig ??
+    (params.networkId !== undefined
+      ? derivePricingAddress(params.programId, params.networkId, params.namespace)
+      : undefined);
+  const accounts = [
+    meta(params.owner, true, true),
+    meta(params.registryConfig, false, false),
+    meta(nameAccount, false, true),
+    meta(SYSTEM_PROGRAM_ID, false, false),
+  ];
+  if (pricingConfig) {
+    accounts.push(meta(pricingConfig, false, false));
+  } else if (params.payment) {
+    throw new Error("Paid registrations require pricingConfig or networkId");
+  }
+  if (params.payment) {
+    accounts.push(
+      meta(params.payment.payerAta, false, true),
+      meta(params.payment.treasuryAta, false, true),
+      meta(params.payment.mint, false, false),
+      meta(params.payment.tokenProgramId ?? TOKEN_PROGRAM_ID, false, false),
+    );
+  }
   return {
     programId: params.programId,
-    accounts: [
-      meta(params.owner, true, true),
-      meta(params.registryConfig, false, false),
-      meta(nameAccount, false, true),
-      meta(SYSTEM_PROGRAM_ID, false, false),
-    ],
+    accounts,
     data: encodeInstruction({
       kind: "Register",
       label,
       durationSlots: params.durationSlots ?? 0n,
+    }),
+  };
+}
+
+export function buildSetPricingInstruction(params: {
+  programId: ArchAddress;
+  authority: ArchAddress;
+  registryConfig: ArchAddress;
+  networkId: number;
+  namespace: string;
+  pricingConfig?: ArchAddress;
+  usdtMint: ArchAddress;
+  usdtTreasuryAta: ArchAddress;
+  usdtFee: bigint;
+  abtcMint: ArchAddress;
+  abtcTreasuryAta: ArchAddress;
+  abtcFee: bigint;
+  feesEnabled: boolean;
+}): BuiltInstruction {
+  const pricingConfig =
+    params.pricingConfig ??
+    derivePricingAddress(params.programId, params.networkId, params.namespace);
+  return {
+    programId: params.programId,
+    accounts: [
+      meta(params.authority, true, true),
+      meta(params.registryConfig, false, false),
+      meta(pricingConfig, false, true),
+      meta(SYSTEM_PROGRAM_ID, false, false),
+    ],
+    data: encodeInstruction({
+      kind: "SetPricing",
+      usdtMint: params.usdtMint,
+      usdtTreasuryAta: params.usdtTreasuryAta,
+      usdtFee: params.usdtFee,
+      abtcMint: params.abtcMint,
+      abtcTreasuryAta: params.abtcTreasuryAta,
+      abtcFee: params.abtcFee,
+      feesEnabled: params.feesEnabled,
     }),
   };
 }

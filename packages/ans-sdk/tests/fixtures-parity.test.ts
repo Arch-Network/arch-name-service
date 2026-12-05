@@ -8,16 +8,19 @@ import {
   canonicalizeName,
   decodeInstruction,
   decodeNameAccount,
+  decodePricingConfig,
   decodeRecordAccount,
   decodeRegistryConfig,
   decodeReverseAccount,
   deriveConfigAddress,
   deriveNameAddress,
+  derivePricingAddress,
   deriveRecordAddress,
   deriveReverseAddress,
   deriveTokenAta,
   encodeInstruction,
   encodeNameAccount,
+  encodePricingConfig,
   encodeRecordAccount,
   encodeRegistryConfig,
   encodeReverseAccount,
@@ -44,6 +47,7 @@ const fixtures = JSON.parse(
   names: { canonical: string; name_hash: string; namespace_hash: string };
   derivations: {
     config: string;
+    pricing: string;
     name: string;
     record_arch_owner: string;
     reverse: string;
@@ -51,6 +55,7 @@ const fixtures = JSON.parse(
   };
   accounts: {
     registry_config: string;
+    pricing_config: string;
     name_account: string;
     record_account: string;
     reverse_account: string;
@@ -88,6 +93,11 @@ describe("Rust fixture parity", () => {
       ).toString("hex"),
     ).toBe(fixtures.derivations.config);
     expect(
+      Buffer.from(
+        derivePricingAddress(programId, config.networkId, config.namespace),
+      ).toString("hex"),
+    ).toBe(fixtures.derivations.pricing);
+    expect(
       Buffer.from(deriveNameAddress(programId, ".arch", hash)).toString("hex"),
     ).toBe(fixtures.derivations.name);
     expect(
@@ -107,12 +117,16 @@ describe("Rust fixture parity", () => {
 
   it("round-trips account codecs against Rust bytes", () => {
     const registryBytes = hexToBytes(fixtures.accounts.registry_config);
+    const pricingBytes = hexToBytes(fixtures.accounts.pricing_config);
     const nameBytes = hexToBytes(fixtures.accounts.name_account);
     const recordBytes = hexToBytes(fixtures.accounts.record_account);
     const reverseBytes = hexToBytes(fixtures.accounts.reverse_account);
 
     expect(Buffer.from(encodeRegistryConfig(decodeRegistryConfig(registryBytes))).toString("hex")).toBe(
       fixtures.accounts.registry_config,
+    );
+    expect(Buffer.from(encodePricingConfig(decodePricingConfig(pricingBytes))).toString("hex")).toBe(
+      fixtures.accounts.pricing_config,
     );
     expect(Buffer.from(encodeNameAccount(decodeNameAccount(nameBytes))).toString("hex")).toBe(
       fixtures.accounts.name_account,
@@ -167,6 +181,20 @@ describe("Rust fixture parity", () => {
     expect(Buffer.from(encodeInstruction({ kind: "ClearPrimary" })).toString("hex")).toBe(
       fixtures.instructions.clear_primary,
     );
+    expect(
+      Buffer.from(
+        encodeInstruction({
+          kind: "SetPricing",
+          usdtMint: hexToBytes("11".repeat(32)),
+          usdtTreasuryAta: hexToBytes("12".repeat(32)),
+          usdtFee: 5_000_000n,
+          abtcMint: hexToBytes("21".repeat(32)),
+          abtcTreasuryAta: hexToBytes("22".repeat(32)),
+          abtcFee: 5_000n,
+          feesEnabled: true,
+        }),
+      ).toString("hex"),
+    ).toBe(fixtures.instructions.set_pricing);
 
     for (const [key, hex] of Object.entries(fixtures.instructions)) {
       expect(decodeInstruction(hexToBytes(hex)).kind.length).toBeGreaterThan(0);

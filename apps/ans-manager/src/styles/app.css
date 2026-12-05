@@ -2299,6 +2299,127 @@ select.input {
   font-weight: 500;
 }
 
+.checkout-payment-row {
+  align-items: flex-start;
+}
+
+.checkout-payment-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.checkout-balance-line {
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.checkout-balance-line.is-short {
+  color: var(--amber);
+}
+
+.funding-guide {
+  border-radius: var(--r-group);
+  background: var(--surface-group);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+}
+
+.funding-guide.is-insufficient {
+  background: var(--amber-tint);
+  border-color: var(--amber-border);
+}
+
+.funding-guide-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: transparent;
+  border: 0;
+  color: var(--label);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.funding-guide-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.funding-guide-chevron {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label-2);
+}
+
+.funding-guide-body {
+  padding: 0 16px 14px;
+  border-top: 1px solid var(--hairline-inner);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--label-2);
+}
+
+.funding-guide-lead {
+  margin-top: 12px;
+  color: var(--label);
+}
+
+.funding-guide-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.funding-guide-steps strong {
+  color: var(--label);
+  font-weight: 500;
+}
+
+.funding-guide-steps a {
+  color: var(--arch-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.funding-guide-address {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+  color: var(--label);
+}
+
+.funding-guide-inline-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--arch-text);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.funding-guide-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
 .checkout-submit {
   margin-top: 4px;
 }

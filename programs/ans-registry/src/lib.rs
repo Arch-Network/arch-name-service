@@ -3,15 +3,16 @@
 use ans_protocol::{
     derive::{
         derive_config_address, derive_listing_address, derive_name_address, derive_offer_address,
-        derive_record_address_for_value, derive_reverse_address, namespace_hash, record_key_hash,
+        derive_pricing_address, derive_record_address_for_value, derive_reverse_address,
+        namespace_hash, record_key_hash,
     },
     instruction::NameInstruction,
     name::validate_label,
     state::{
         decode_state, encode_state, AccountHeader, ArchAddress, BitcoinNetwork, ListingAccount,
-        OfferAccount, QuoteCurrency, RecordAccount, RecordType, RecordValue, RegistryConfig,
-        LISTING_ACCOUNT_DISCRIMINATOR, NAME_ACCOUNT_DISCRIMINATOR, OFFER_ACCOUNT_DISCRIMINATOR,
-        REGISTRY_CONFIG_DISCRIMINATOR,
+        OfferAccount, PricingConfig, QuoteCurrency, RecordAccount, RecordType, RecordValue,
+        RegistryConfig, LISTING_ACCOUNT_DISCRIMINATOR, NAME_ACCOUNT_DISCRIMINATOR,
+        OFFER_ACCOUNT_DISCRIMINATOR, PRICING_CONFIG_DISCRIMINATOR, REGISTRY_CONFIG_DISCRIMINATOR,
     },
 };
 use arch_program::{
@@ -28,6 +29,7 @@ use borsh::BorshDeserialize;
 mod availability;
 mod idl;
 mod marketplace;
+mod pricing;
 mod transition;
 #[cfg(test)]
 mod transition_tests;
@@ -156,6 +158,25 @@ pub fn process_instruction<'a>(
         NameInstruction::AcceptOffer { name_hash, buyer } => {
             accept_offer(program_id, accounts, name_hash, buyer)
         }
+        NameInstruction::SetPricing {
+            usdt_mint,
+            usdt_treasury_ata,
+            usdt_fee,
+            abtc_mint,
+            abtc_treasury_ata,
+            abtc_fee,
+            fees_enabled,
+        } => set_pricing(
+            program_id,
+            accounts,
+            usdt_mint,
+            usdt_treasury_ata,
+            usdt_fee,
+            abtc_mint,
+            abtc_treasury_ata,
+            abtc_fee,
+            fees_enabled,
+        ),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }
@@ -212,6 +233,64 @@ fn initialize_registry(
     store(authority, config, &state)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn set_pricing(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    usdt_mint: ArchAddress,
+    usdt_treasury_ata: ArchAddress,
+    usdt_fee: u64,
+    abtc_mint: ArchAddress,
+    abtc_treasury_ata: ArchAddress,
+    abtc_fee: u64,
+    fees_enabled: bool,
+) -> Result<(), ProgramError> {
+    let iterator = &mut accounts.iter();
+    let authority = next_account_info(iterator)?;
+    let config_account = next_account_info(iterator)?;
+    let pricing_account = next_account_info(iterator)?;
+    require_signer(authority)?;
+    let config = load_config(program_id, config_account)?;
+    if authority.key.serialize() != config.namespace_authority {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    let expected = derive_pricing_address(program_id.serialize(), config.network_id, &config.namespace);
+    require_address(pricing_account, expected)?;
+    let state = pricing::build_pricing_config(
+        config.network_id,
+        usdt_mint,
+        usdt_treasury_ata,
+        usdt_fee,
+        abtc_mint,
+        abtc_treasury_ata,
+        abtc_fee,
+        fees_enabled,
+    )?;
+    let bytes = encode_state(&state);
+    let network = config.network_id.to_le_bytes();
+    let namespace = namespace_hash(ARCH_NAMESPACE);
+    let seeds = [
+        b"ans:pricing:v1".as_slice(),
+        network.as_slice(),
+        namespace.as_slice(),
+    ];
+    if pricing_account.owner == program_id {
+        // Update existing pricing config in place.
+    } else if pricing_account.data_is_empty() {
+        create_pda(
+            program_id,
+            authority,
+            pricing_account,
+            accounts,
+            &seeds,
+            bytes.len(),
+        )?;
+    } else {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    store(authority, pricing_account, &state)
+}
+
 fn register(
     program_id: &Pubkey,
     accounts: &[AccountInfo],
@@ -222,24 +301,23 @@ fn register(
     let owner = next_account_info(iterator)?;
     let config_account = next_account_info(iterator)?;
     let name_account = next_account_info(iterator)?;
+    let _system_program = next_account_info(iterator)?;
+    let pricing_account = next_account_info(iterator)?;
     require_signer(owner)?;
     let config = load_config(program_id, config_account)?;
     ensure_unpaused(&config)?;
+    require_address(
+        pricing_account,
+        derive_pricing_address(program_id.serialize(), config.network_id, &config.namespace),
+    )?;
+    let pricing_config = load_optional_pricing(program_id, pricing_account, &config)?;
     let name = transition::register(label, owner.key.serialize())
         .map_err(|_| ProgramError::InvalidInstructionData)?;
     require_address(
         name_account,
         derive_name_address(program_id.serialize(), &config.namespace, name.name_hash),
     )?;
-    let namespace = namespace_hash(ARCH_NAMESPACE);
-    let seeds = [
-        b"ans:name:v1".as_slice(),
-        namespace.as_slice(),
-        name.name_hash.as_slice(),
-    ];
-    let bytes = encode_state(&name);
-    // One PDA per canonical name. Initialized accounts are permanently taken on
-    // testnet; only empty/zeroed incomplete creates may be resumed.
+    // Verify name availability before taking any registration fee.
     if name_account.owner == program_id {
         match availability::ensure_program_owned_name_available(&name_account.data.borrow()) {
             Ok(()) => {}
@@ -248,10 +326,35 @@ fn register(
             }
             Err(_) => return Err(ProgramError::InvalidAccountData),
         }
-    } else if name_account.data_is_empty() {
-        create_pda(program_id, owner, name_account, accounts, &seeds, bytes.len())?;
-    } else {
+    } else if !name_account.data_is_empty() {
         return Err(ProgramError::IncorrectProgramId);
+    }
+    if let Some(pricing) = pricing_config {
+        if pricing.fees_enabled {
+            let payer_ata = next_account_info(iterator)?;
+            let treasury_ata = next_account_info(iterator)?;
+            let payment_mint = next_account_info(iterator)?;
+            let token_program = next_account_info(iterator)?;
+            if token_program.key.serialize() != TOKEN_PROGRAM_ID_BYTES {
+                return Err(ProgramError::IncorrectProgramId);
+            }
+            let fee = pricing::resolve_registration_fee(
+                &pricing,
+                payment_mint.key.serialize(),
+                treasury_ata.key.serialize(),
+            )?;
+            transfer_spl_token(owner, payer_ata, treasury_ata, payment_mint, token_program, fee)?;
+        }
+    }
+    let namespace = namespace_hash(ARCH_NAMESPACE);
+    let seeds = [
+        b"ans:name:v1".as_slice(),
+        namespace.as_slice(),
+        name.name_hash.as_slice(),
+    ];
+    let bytes = encode_state(&name);
+    if name_account.owner != program_id {
+        create_pda(program_id, owner, name_account, accounts, &seeds, bytes.len())?;
     }
     store(owner, name_account, &name)
 }
@@ -610,7 +713,7 @@ fn buy_name(
             if token_program.key.serialize() != TOKEN_PROGRAM_ID_BYTES {
                 return Err(ProgramError::IncorrectProgramId);
             }
-            transfer_abtc(
+            transfer_spl_token(
                 buyer,
                 buyer_ata,
                 seller_ata,
@@ -755,7 +858,7 @@ fn accept_offer(
             if token_program.key.serialize() != TOKEN_PROGRAM_ID_BYTES {
                 return Err(ProgramError::IncorrectProgramId);
             }
-            transfer_abtc(
+            transfer_spl_token(
                 buyer,
                 buyer_ata,
                 seller_ata,
@@ -797,7 +900,7 @@ fn transfer_lamports(
     Ok(())
 }
 
-fn transfer_abtc<'a>(
+fn transfer_spl_token<'a>(
     authority: &AccountInfo<'a>,
     source: &AccountInfo<'a>,
     destination: &AccountInfo<'a>,
@@ -917,6 +1020,28 @@ fn load_config(program_id: &Pubkey, account: &AccountInfo) -> Result<RegistryCon
         derive_config_address(program_id.serialize(), config.network_id, &config.namespace),
     )?;
     Ok(config)
+}
+
+fn load_optional_pricing(
+    program_id: &Pubkey,
+    account: &AccountInfo,
+    config: &RegistryConfig,
+) -> Result<Option<PricingConfig>, ProgramError> {
+    if account.owner == &Pubkey::system_program() && account.data_is_empty() {
+        return Ok(None);
+    }
+    if account.owner != program_id {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    let pricing = load::<PricingConfig>(account)?;
+    pricing
+        .header
+        .validate(PRICING_CONFIG_DISCRIMINATOR)
+        .map_err(|_| ProgramError::InvalidAccountData)?;
+    if pricing.network_id != config.network_id {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    Ok(Some(pricing))
 }
 
 fn load_name(

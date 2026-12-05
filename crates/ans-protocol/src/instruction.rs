@@ -81,4 +81,15 @@ pub enum NameInstruction {
         name_hash: [u8; 32],
         buyer: ArchAddress,
     },
+    /// Configures flat-rate registration fees in USDT and/or aBTC.
+    /// Authorized by `RegistryConfig::namespace_authority`.
+    SetPricing {
+        usdt_mint: ArchAddress,
+        usdt_treasury_ata: ArchAddress,
+        usdt_fee: u64,
+        abtc_mint: ArchAddress,
+        abtc_treasury_ata: ArchAddress,
+        abtc_fee: u64,
+        fees_enabled: bool,
+    },
 }

@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Inspect, deploy/upgrade, initialize, publish IDL, or smoke-test the mainnet registry"
+        description: "Inspect, deploy/upgrade, initialize, publish IDL, configure pricing, or smoke-test the mainnet registry"
         type: choice
         required: true
         default: preflight
-        options: [preflight, deploy, upgrade, initialize, publish-idl, smoke]
+        options: [preflight, deploy, upgrade, initialize, publish-idl, set-pricing, smoke]
       dry_run:
         description: "Print the deployment manifest without sending transactions"
         type: boolean
@@ -18,6 +18,41 @@ on:
         description: "Required for operation=smoke on mainnet (writes real .arch names)"
         type: boolean
         required: true
+        default: false
+      pricing_usdt_mint:
+        description: "USDT mint pubkey (hex or base58) for operation=set-pricing"
+        type: string
+        required: false
+        default: ""
+      pricing_usdt_treasury_ata:
+        description: "USDT treasury ATA pubkey (hex or base58) for operation=set-pricing"
+        type: string
+        required: false
+        default: ""
+      pricing_usdt_fee:
+        description: "Flat USDT registration fee in base units (6 decimals; e.g. 1000000 = $1.00)"
+        type: string
+        required: false
+        default: ""
+      pricing_abtc_mint:
+        description: "aBTC mint pubkey (hex or base58) for operation=set-pricing"
+        type: string
+        required: false
+        default: ""
+      pricing_abtc_treasury_ata:
+        description: "aBTC treasury ATA pubkey (hex or base58) for operation=set-pricing"
+        type: string
+        required: false
+        default: ""
+      pricing_abtc_fee:
+        description: "Flat aBTC registration fee in satoshis (8 decimals)"
+        type: string
+        required: false
+        default: ""
+      pricing_fees_enabled:
+        description: "Enable registration fees for operation=set-pricing"
+        type: boolean
+        required: false
         default: false
 
 permissions:
@@ -36,6 +71,13 @@ jobs:
       DRY_RUN: ${{ inputs.dry_run }}
       CI_ARCH_RPC_URL: ${{ secrets.ARCH_RPC_URL }}
       CONFIRM_MAINNET_SMOKE: ${{ inputs.confirm_mainnet_smoke && '1' || '0' }}
+      PRICING_USDT_MINT: ${{ inputs.pricing_usdt_mint }}
+      PRICING_USDT_TREASURY_ATA: ${{ inputs.pricing_usdt_treasury_ata }}
+      PRICING_USDT_FEE: ${{ inputs.pricing_usdt_fee }}
+      PRICING_ABTC_MINT: ${{ inputs.pricing_abtc_mint }}
+      PRICING_ABTC_TREASURY_ATA: ${{ inputs.pricing_abtc_treasury_ata }}
+      PRICING_ABTC_FEE: ${{ inputs.pricing_abtc_fee }}
+      PRICING_FEES_ENABLED: ${{ inputs.pricing_fees_enabled && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -101,7 +143,7 @@ jobs:
           set -euo pipefail
           mkdir -p deployments
           case "${{ inputs.operation }}" in
-            preflight|initialize|smoke|publish-idl)
+            preflight|initialize|smoke|publish-idl|set-pricing)
               ACTION="${{ inputs.operation }}"
               ;;
             deploy|upgrade)

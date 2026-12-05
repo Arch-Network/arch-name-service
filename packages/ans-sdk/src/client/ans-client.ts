@@ -7,17 +7,23 @@ import {
   decodeListingAccount,
   decodeNameAccount,
   decodeOfferAccount,
+  decodePricingConfig,
   decodeRecordAccount,
   decodeRegistryConfig,
   decodeReverseAccount,
   LISTING_ACCOUNT_DISCRIMINATOR,
   NAME_ACCOUNT_DISCRIMINATOR,
   OFFER_ACCOUNT_DISCRIMINATOR,
+  PRICING_CONFIG_DISCRIMINATOR,
   RECORD_ACCOUNT_DISCRIMINATOR,
   REGISTRY_CONFIG_DISCRIMINATOR,
   REVERSE_ACCOUNT_DISCRIMINATOR,
   validateHeader,
 } from "../codec/state.js";
+import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+} from "../constants.js";
 import {
   assertManifestConsistency,
   programIdBytes,
@@ -27,8 +33,10 @@ import {
   deriveListingAddress,
   deriveNameAddress,
   deriveOfferAddress,
+  derivePricingAddress,
   deriveRecordAddressFor,
   deriveReverseAddress,
+  deriveTokenAta,
 } from "../derive.js";
 import { AnsError } from "../errors.js";
 import { bytesEqual, bytesToHex } from "../hex.js";
@@ -42,6 +50,7 @@ import {
   buildListNameInstruction,
   buildMakeOfferInstruction,
   buildRegisterInstruction,
+  buildSetPricingInstruction,
   buildSetPrimaryInstruction,
   buildSetRecordInstruction,
   buildTransferInstruction,
@@ -61,10 +70,13 @@ import type {
   ListingAccount,
   NameAccount,
   OfferAccount,
+  PricingConfig,
   QuoteCurrency,
   RecordAccount,
   RecordType,
   RecordValue,
+  RegistrationPaymentAccounts,
+  RegistrationPaymentAsset,
   RegistryConfig,
   ReverseAccount,
 } from "../types.js";
@@ -97,6 +109,7 @@ export function selectRecentNames(
 export class AnsClient {
   readonly programId: ArchAddress;
   readonly registryConfigAddress: ArchAddress;
+  readonly pricingConfigAddress: ArchAddress;
   private inflightListNames: Promise<Array<{ name: string; account: NameAccount }>> | null = null;
 
   constructor(
@@ -106,6 +119,11 @@ export class AnsClient {
     assertManifestConsistency(manifest);
     this.programId = programIdBytes(manifest);
     this.registryConfigAddress = registryConfigBytes(manifest);
+    this.pricingConfigAddress = derivePricingAddress(
+      this.programId,
+      manifest.networkId,
+      manifest.namespace,
+    );
   }
 
   supportsTextRecords(): boolean {
@@ -121,6 +139,21 @@ export class AnsClient {
     const config = decodeRegistryConfig(account.data);
     validateHeader(config.header, REGISTRY_CONFIG_DISCRIMINATOR);
     return config;
+  }
+
+  /**
+   * Fetches the on-chain registration pricing PDA (`ans:pricing:v1`).
+   * Returns `null` when uninitialized (registration is free).
+   */
+  async fetchPricingConfig(): Promise<PricingConfig | null> {
+    const account = await this.transport.readAccountInfo(this.pricingConfigAddress);
+    if (!account || account.data.length === 0) return null;
+    if (!bytesEqual(account.owner, this.programId)) {
+      throw new AnsError("IncorrectProgramId");
+    }
+    const pricing = decodePricingConfig(account.data);
+    validateHeader(pricing.header, PRICING_CONFIG_DISCRIMINATOR);
+    return pricing;
   }
 
   async fetchNameAccount(name: string): Promise<NameAccount | null> {
@@ -437,13 +470,68 @@ export class AnsClient {
     return selectRecentNames(await this.listNameAccounts(), limit);
   }
 
-  buildRegister(owner: ArchAddress, label: string): BuiltInstruction {
+  buildRegister(
+    owner: ArchAddress,
+    label: string,
+    payment?:
+      | RegistrationPaymentAccounts
+      | { pricing: PricingConfig; asset: RegistrationPaymentAsset },
+  ): BuiltInstruction {
+    let resolvedPayment: RegistrationPaymentAccounts | undefined;
+    if (payment) {
+      if ("pricing" in payment) {
+        const { pricing, asset } = payment;
+        if (pricing.feesEnabled) {
+          const isUsdt = asset === "Usdt";
+          const fee = isUsdt ? pricing.usdtFee : pricing.abtcFee;
+          if (fee <= 0n) {
+            throw new Error(`Registration payment in ${asset} is not enabled`);
+          }
+          const mint = isUsdt ? pricing.usdtMint : pricing.abtcMint;
+          const treasuryAta = isUsdt ? pricing.usdtTreasuryAta : pricing.abtcTreasuryAta;
+          const payerAta = deriveTokenAta(
+            owner,
+            mint,
+            TOKEN_PROGRAM_ID,
+            ASSOCIATED_TOKEN_PROGRAM_ID,
+          );
+          resolvedPayment = { payerAta, treasuryAta, mint };
+        }
+      } else {
+        resolvedPayment = payment;
+      }
+    }
     return buildRegisterInstruction({
       programId: this.programId,
       owner,
       registryConfig: this.registryConfigAddress,
+      pricingConfig: this.pricingConfigAddress,
       namespace: this.manifest.namespace,
       label,
+      payment: resolvedPayment,
+    });
+  }
+
+  buildSetPricing(
+    authority: ArchAddress,
+    params: {
+      usdtMint: ArchAddress;
+      usdtTreasuryAta: ArchAddress;
+      usdtFee: bigint;
+      abtcMint: ArchAddress;
+      abtcTreasuryAta: ArchAddress;
+      abtcFee: bigint;
+      feesEnabled: boolean;
+    },
+  ): BuiltInstruction {
+    return buildSetPricingInstruction({
+      programId: this.programId,
+      authority,
+      registryConfig: this.registryConfigAddress,
+      pricingConfig: this.pricingConfigAddress,
+      networkId: this.manifest.networkId,
+      namespace: this.manifest.namespace,
+      ...params,
     });
   }
 

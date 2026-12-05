@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { canonicalizeName, validateLabel } from "@arch-network/ans-sdk";
+import {
+  canonicalizeName,
+  validateLabel,
+  type PricingConfig,
+  type RegistrationPaymentAsset,
+} from "@arch-network/ans-sdk";
 import { ExplorerLink } from "../components/ExplorerLink";
+import { FundingGuide } from "../components/FundingGuide";
 import { StatusNotice } from "../components/StatusNotice";
 import { WalletRecoveryActions } from "../components/WalletRecoveryActions";
 import { WalletStatusNotice } from "../components/WalletStatusNotice";
@@ -20,10 +26,24 @@ import {
   signerMismatchFromError,
   submitFailureTitle,
   submitWithWindowArch,
+  subscribeActiveNetwork,
+  type AnsNetwork,
   type SubmitProgress,
 } from "../lib/ans";
 import { shortArchAddress } from "../lib/arch-identity";
 import { nameRegisteredTo } from "../lib/confirm-effects";
+import {
+  availableRegistrationAssets,
+  fetchRegistrationTokenBalances,
+  formatRegistrationFee,
+  formatRegistrationFeeDetail,
+  hasSufficientRegistrationBalance,
+  pickDefaultRegistrationAsset,
+  registrationAssetLabel,
+  registrationBalanceForAsset,
+  registrationFeeForAsset,
+  type RegistrationTokenBalances,
+} from "../lib/registration-pricing";
 import {
   classifyWalletBlocker,
   walletBlockerNotice,
@@ -67,11 +87,69 @@ export function RegisterView() {
   const [step, setStep] = useState<"connect" | "setup" | "approve" | "complete">("connect");
   const prevAccountRef = useRef<string | null>(account?.archAddress ?? null);
 
-  const network = getActiveNetwork();
+  const [network, setNetwork] = useState<AnsNetwork>(() => getActiveNetwork());
+  const [pricing, setPricing] = useState<PricingConfig | null>(null);
+  const [pricingLoading, setPricingLoading] = useState(true);
+  const [selectedAsset, setSelectedAsset] = useState<RegistrationPaymentAsset>("Usdt");
+  const userPickedAssetRef = useRef(false);
+  const [balances, setBalances] = useState<RegistrationTokenBalances | null>(null);
+  const [balancesLoading, setBalancesLoading] = useState(false);
+
   const cta = walletStatusCta(status);
   const ready = cta === null;
   const progressStep = busy || step === "complete" ? step : ready ? "approve" : "connect";
   const registerAction = MANAGE_ACTIONS.register;
+
+  useEffect(() => subscribeActiveNetwork(setNetwork), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPricingLoading(true);
+    setPricing(null);
+    setBalances(null);
+    userPickedAssetRef.current = false;
+    ansClient
+      .fetchPricingConfig()
+      .then((loaded) => {
+        if (cancelled) return;
+        setPricing(loaded);
+        if (loaded?.feesEnabled) {
+          setSelectedAsset(pickDefaultRegistrationAsset(loaded, null));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPricing(null);
+      })
+      .finally(() => {
+        if (!cancelled) setPricingLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [network]);
+
+  const loadBalances = useCallback(async () => {
+    if (!pricing?.feesEnabled || !account?.archAddress) {
+      setBalances(null);
+      return;
+    }
+    setBalancesLoading(true);
+    try {
+      const fetched = await fetchRegistrationTokenBalances(account.archAddress, pricing);
+      setBalances(fetched);
+      if (!userPickedAssetRef.current) {
+        setSelectedAsset(pickDefaultRegistrationAsset(pricing, fetched));
+      }
+    } catch {
+      setBalances(null);
+    } finally {
+      setBalancesLoading(false);
+    }
+  }, [account?.archAddress, pricing]);
+
+  useEffect(() => {
+    void loadBalances();
+  }, [loadBalances]);
 
   useEffect(() => {
     if (labelParam == null) return;
@@ -92,6 +170,9 @@ export function RegisterView() {
       setError(null);
       setBlocker(null);
     }
+    if (prev !== next) {
+      userPickedAssetRef.current = false;
+    }
   }, [account?.archAddress]);
 
   useEffect(() => {
@@ -103,6 +184,34 @@ export function RegisterView() {
   }, [label]);
 
   const fullName = previewCanonical(label);
+  const paymentAssets = availableRegistrationAssets(pricing);
+  const feesEnabled = Boolean(pricing?.feesEnabled && paymentAssets.length > 0);
+  const effectiveAsset: RegistrationPaymentAsset = paymentAssets.includes(selectedAsset)
+    ? selectedAsset
+    : (paymentAssets[0] ?? "Usdt");
+  const activeFee =
+    feesEnabled && pricing ? registrationFeeForAsset(pricing, effectiveAsset) : 0n;
+  const activeBalance = balances ? registrationBalanceForAsset(balances, effectiveAsset) : null;
+  const insufficientBalance =
+    feesEnabled &&
+    ready &&
+    pricing !== null &&
+    balances !== null &&
+    !balancesLoading &&
+    !hasSufficientRegistrationBalance(pricing, effectiveAsset, balances);
+  const alternateFundedAsset: RegistrationPaymentAsset | null =
+    insufficientBalance && pricing && balances
+      ? (paymentAssets.find(
+          (asset) =>
+            asset !== effectiveAsset &&
+            hasSufficientRegistrationBalance(pricing, asset, balances),
+        ) ?? null)
+      : null;
+
+  function handleSelectAsset(asset: RegistrationPaymentAsset) {
+    userPickedAssetRef.current = true;
+    setSelectedAsset(asset);
+  }
 
   async function handleRecovery(action: WalletStatusAction) {
     setError(null);
@@ -150,10 +259,19 @@ export function RegisterView() {
       if (current.state !== "connected") throw walletStatusError(current);
       const existing = await ansClient.fetchNameAccount(canonical);
       if (existing) throw new Error(`${canonical} is already registered`);
+      const livePricing = pricing ?? (await ansClient.fetchPricingConfig());
+      const payment =
+        livePricing?.feesEnabled
+          ? { pricing: livePricing, asset: effectiveAsset }
+          : undefined;
       setStep("setup");
       const outcome = await submitWithWindowArch(
-        (actor) =>
-          ansClient.buildRegister(decodeArchAddress(actor), label.trim().toLowerCase()),
+        (actorAddress) =>
+          ansClient.buildRegister(
+            decodeArchAddress(actorAddress),
+            label.trim().toLowerCase(),
+            payment,
+          ),
         (next) => {
           setProgress(next);
           setStep(next.phase === "account-setup" ? "setup" : "approve");
@@ -164,6 +282,7 @@ export function RegisterView() {
       setUnconfirmed(!outcome.confirmed);
       setActor(outcome.adopted ? outcome.actorArchAddress : null);
       setStep("complete");
+      void loadBalances();
     } catch (err) {
       const kind = classifyWalletBlocker(err);
       setBlocker(kind);
@@ -211,9 +330,11 @@ export function RegisterView() {
           {fullName ?? "Register a .arch name"}
         </h1>
         <p className="checkout-subtitle">
-          {network === "testnet"
-            ? "Free on testnet with permanent ownership. Review your name and approve in your wallet."
-            : "Permanent on-chain ownership on Arch Mainnet."}
+          {feesEnabled && pricing
+            ? "Permanent on-chain ownership on Arch. Pay with USDT or aBTC."
+            : network === "testnet"
+              ? "Free on testnet with permanent ownership. Review your name and approve in your wallet."
+              : "Permanent on-chain ownership on Arch Mainnet."}
         </p>
 
         <ol className="checkout-steps" aria-label="Registration progress">
@@ -285,6 +406,48 @@ export function RegisterView() {
             </span>
           </div>
 
+          {feesEnabled && pricing ? (
+            <div className="hig-kv-row checkout-payment-row">
+              <span className="hig-kv-label">Pay with</span>
+              <div className="checkout-payment-control">
+                {paymentAssets.length > 1 ? (
+                  <div className="segmented-control" role="group" aria-label="Payment token">
+                    {paymentAssets.map((asset) => (
+                      <button
+                        key={asset}
+                        type="button"
+                        className={
+                          effectiveAsset === asset
+                            ? "segmented-option is-active"
+                            : "segmented-option"
+                        }
+                        aria-pressed={effectiveAsset === asset}
+                        onClick={() => handleSelectAsset(asset)}
+                      >
+                        {registrationAssetLabel(asset)}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="mono hig-kv-text">
+                    {registrationAssetLabel(effectiveAsset)}
+                  </span>
+                )}
+                {ready ? (
+                  <span
+                    className={`checkout-balance-line mono${insufficientBalance ? " is-short" : ""}`}
+                  >
+                    {balancesLoading
+                      ? "Checking balance…"
+                      : activeBalance !== null
+                        ? `Balance: ${formatRegistrationFee(activeBalance, effectiveAsset)}`
+                        : "Balance unavailable"}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
           <div className="hig-kv-row">
             <span className="hig-kv-label">Account setup</span>
             <span className="hig-kv-value">
@@ -296,20 +459,41 @@ export function RegisterView() {
             <span className="hig-kv-label">Total</span>
             <span className="hig-kv-value">
               <span className="mono hig-kv-strong">
-                {network === "testnet" ? "Free (0 ARCH)" : "Network fee only"}
+                {pricingLoading
+                  ? "Loading price…"
+                  : feesEnabled
+                    ? formatRegistrationFeeDetail(activeFee, effectiveAsset)
+                    : network === "testnet"
+                      ? "Free (0 ARCH)"
+                      : "Network fee only"}
               </span>
             </span>
           </div>
         </div>
+
+        {feesEnabled && pricing ? (
+          <FundingGuide
+            pricing={pricing}
+            selectedAsset={effectiveAsset}
+            insufficient={insufficientBalance}
+            alternateFundedAsset={alternateFundedAsset}
+            onSelectAsset={handleSelectAsset}
+            archAddress={account?.archAddress ?? null}
+            refreshing={balancesLoading}
+            onRefreshBalances={ready ? () => void loadBalances() : undefined}
+          />
+        ) : null}
 
         <button
           type="submit"
           className="btn btn-primary btn-full checkout-submit"
           disabled={
             busy ||
+            pricingLoading ||
             recovery.working !== null ||
             status.state === "detecting" ||
-            (ready && !fullName)
+            (ready && !fullName) ||
+            insufficientBalance
           }
         >
           {recovery.working === "unlock"
@@ -326,9 +510,11 @@ export function RegisterView() {
               ? "Waiting for approval…"
             : cta
               ? cta.label
-              : fullName
-                ? `Register ${fullName}`
-                : "Register name"}
+            : insufficientBalance
+              ? `Insufficient ${registrationAssetLabel(effectiveAsset)} balance`
+            : fullName
+              ? `Register ${fullName}`
+              : "Register name"}
         </button>
 
         <p className="checkout-caption">{approval.detail}</p>

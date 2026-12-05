@@ -5,7 +5,8 @@ use std::{
 
 use ans_protocol::{
     derive::{
-        derive_listing_address, derive_name_address, derive_record_address, derive_reverse_address,
+        derive_listing_address, derive_name_address, derive_pricing_address, derive_record_address,
+        derive_reverse_address,
     },
     name::name_hash,
     state::{decode_state, NameAccount, RecordType, RecordValue, NAME_ACCOUNT_DISCRIMINATOR},
@@ -120,6 +121,11 @@ fn main() -> Result<()> {
         seller.serialize(),
     ));
 
+    let pricing_config = Pubkey::new_from_array(derive_pricing_address(
+        program_id.serialize(),
+        2,
+        NAMESPACE,
+    ));
     let register_txid = send_and_confirm(
         &client,
         &config,
@@ -130,6 +136,7 @@ fn main() -> Result<()> {
                 AccountMeta::new_readonly(registry_config, false),
                 AccountMeta::new(name_account, false),
                 AccountMeta::new_readonly(system_program_id(), false),
+                AccountMeta::new_readonly(pricing_config, false),
             ],
             data: to_vec(&NameInstruction::Register {
                 label,

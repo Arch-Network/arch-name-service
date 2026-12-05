@@ -6,8 +6,8 @@ mod tx;
 use std::{env, fs, path::Path};
 
 use ans_protocol::{
-    derive::derive_config_address,
-    state::{decode_state, REGISTRY_CONFIG_DISCRIMINATOR},
+    derive::{derive_config_address, derive_pricing_address},
+    state::{decode_state, PricingConfig, PRICING_CONFIG_DISCRIMINATOR, REGISTRY_CONFIG_DISCRIMINATOR},
     BitcoinNetwork, NameInstruction, RegistryConfig,
 };
 use anyhow::{bail, Context, Result};
@@ -346,6 +346,79 @@ fn main() -> Result<()> {
                 println!("IDL publish completed.");
             }
         }
+        "set-pricing" => {
+            let pricing_config = Pubkey::new_from_array(derive_pricing_address(
+                program_id.serialize(),
+                profile.network_id,
+                ARCH_NAMESPACE,
+            ));
+            let usdt_mint = parse_env_pubkey("PRICING_USDT_MINT")?;
+            let usdt_treasury_ata = parse_env_pubkey("PRICING_USDT_TREASURY_ATA")?;
+            let usdt_fee = parse_env_u64("PRICING_USDT_FEE", 0)?;
+            let abtc_mint = parse_env_pubkey("PRICING_ABTC_MINT")?;
+            let abtc_treasury_ata = parse_env_pubkey("PRICING_ABTC_TREASURY_ATA")?;
+            let abtc_fee = parse_env_u64("PRICING_ABTC_FEE", 0)?;
+            let fees_enabled = env_flag("PRICING_FEES_ENABLED");
+            println!(
+                "Pricing PDA: {pricing_config} (fees_enabled={fees_enabled}, usdt_fee={usdt_fee}, abtc_fee={abtc_fee})"
+            );
+            if dry_run {
+                println!("DRY RUN: set-pricing transaction not sent.");
+            } else {
+                require_namespace_authority_payer(&deployment.namespace_authority_payer, profile)?;
+                if !program_deployed {
+                    bail!("ANS registry program is not executable; deploy before set-pricing");
+                }
+                if !registry_initialized {
+                    bail!("registry is not initialized; run initialize before set-pricing");
+                }
+                let authority_keypair = namespace_authority_keypair(&authority_path)?;
+                let instruction = Instruction {
+                    program_id,
+                    accounts: vec![
+                        AccountMeta::new(namespace_authority, true),
+                        AccountMeta::new_readonly(registry_config, false),
+                        AccountMeta::new(pricing_config, false),
+                        AccountMeta::new_readonly(Pubkey::system_program(), false),
+                    ],
+                    data: to_vec(&NameInstruction::SetPricing {
+                        usdt_mint: usdt_mint.serialize(),
+                        usdt_treasury_ata: usdt_treasury_ata.serialize(),
+                        usdt_fee,
+                        abtc_mint: abtc_mint.serialize(),
+                        abtc_treasury_ata: abtc_treasury_ata.serialize(),
+                        abtc_fee,
+                        fees_enabled,
+                    })?,
+                };
+                let txid = send_and_confirm(
+                    &client,
+                    &config,
+                    instruction,
+                    namespace_authority,
+                    vec![authority_keypair],
+                    "set_pricing",
+                )?;
+                let stored = client
+                    .read_account_info(pricing_config)
+                    .context("read pricing config after set_pricing")?;
+                let decoded = decode_state::<PricingConfig>(&stored.data)
+                    .context("decode pricing config after set_pricing")?;
+                if decoded.header.discriminator != PRICING_CONFIG_DISCRIMINATOR
+                    || decoded.fees_enabled != fees_enabled
+                    || decoded.usdt_fee != usdt_fee
+                    || decoded.abtc_fee != abtc_fee
+                {
+                    bail!("pricing config verification failed after set_pricing");
+                }
+                deployment.transactions.push(TransactionRecord {
+                    operation: "set_pricing".to_owned(),
+                    txid,
+                });
+                fs::write(&output_path, serde_json::to_vec_pretty(&deployment)?)?;
+                println!("Pricing config updated and verified.");
+            }
+        }
         _ => unreachable!("parse_args validates action"),
     }
     Ok(())
@@ -357,11 +430,10 @@ fn parse_args() -> Result<(String, bool)> {
     for arg in env::args().skip(1) {
         match arg.as_str() {
             "--dry-run" => dry_run = true,
-            "preflight" | "fund" | "deploy" | "initialize" | "smoke" | "publish-idl" => {
-                action = arg
-            }
+            "preflight" | "fund" | "deploy" | "initialize" | "smoke" | "publish-idl"
+            | "set-pricing" => action = arg,
             _ => bail!(
-                "usage: ans-deploy [preflight|fund|deploy|initialize|smoke|publish-idl] [--dry-run]"
+                "usage: ans-deploy [preflight|fund|deploy|initialize|smoke|publish-idl|set-pricing] [--dry-run]"
             ),
         }
     }
@@ -528,4 +600,31 @@ fn required(name: &str) -> Result<String> {
 
 fn env_flag(name: &str) -> bool {
     matches!(env::var(name).as_deref(), Ok("1") | Ok("true") | Ok("TRUE"))
+}
+
+fn parse_env_u64(name: &str, default: u64) -> Result<u64> {
+    match env::var(name) {
+        Ok(raw) if !raw.trim().is_empty() => raw
+            .trim()
+            .parse::<u64>()
+            .with_context(|| format!("{name} must be an unsigned integer")),
+        _ => Ok(default),
+    }
+}
+
+fn parse_env_pubkey(name: &str) -> Result<Pubkey> {
+    let raw = match env::var(name) {
+        Ok(v) if !v.trim().is_empty() => v.trim().to_owned(),
+        _ => return Ok(Pubkey::new_from_array([0; 32])),
+    };
+    if raw.len() == 64 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
+        let mut out = [0u8; 32];
+        for i in 0..32 {
+            out[i] = u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16)
+                .with_context(|| format!("decode hex byte {i} of {name}"))?;
+        }
+        return Ok(Pubkey::new_from_array(out));
+    }
+    raw.parse::<Pubkey>()
+        .map_err(|err| anyhow::anyhow!("{name} is not a valid 64-char hex or base58 pubkey: {err:?}"))
 }

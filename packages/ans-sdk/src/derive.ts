@@ -5,6 +5,7 @@ import {
   LISTING_SEED,
   NAME_SEED,
   OFFER_SEED,
+  PRICING_SEED,
   RECORD_SEED,
   REVERSE_SEED,
 } from "./constants.js";
@@ -136,6 +137,18 @@ export function deriveOfferAddress(
     namespaceHash(namespace),
     nameHashBytes,
     buyer,
+  ]);
+}
+
+export function derivePricingAddress(
+  programId: ArchAddress,
+  networkId: number,
+  namespace: string,
+): ArchAddress {
+  return derive(programId, [
+    PRICING_SEED,
+    encodeU32LE(networkId),
+    namespaceHash(namespace),
   ]);
 }
 

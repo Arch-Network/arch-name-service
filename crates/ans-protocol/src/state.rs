@@ -9,6 +9,7 @@ pub const RECORD_ACCOUNT_DISCRIMINATOR: [u8; 8] = *b"ANSRECR1";
 pub const REVERSE_ACCOUNT_DISCRIMINATOR: [u8; 8] = *b"ANSREVR1";
 pub const LISTING_ACCOUNT_DISCRIMINATOR: [u8; 8] = *b"ANSLIST1";
 pub const OFFER_ACCOUNT_DISCRIMINATOR: [u8; 8] = *b"ANSOFFR1";
+pub const PRICING_CONFIG_DISCRIMINATOR: [u8; 8] = *b"ANSPRIC1";
 
 pub type ArchAddress = [u8; 32];
 
@@ -181,6 +182,27 @@ pub struct OfferAccount {
     pub price: u64,
     pub created_at_slot: u64,
     pub active: bool,
+}
+
+/// Flat-rate registration fee configuration for the `.arch` namespace.
+///
+/// Stored in its own PDA (`ans:pricing:v1`) so existing `RegistryConfig`
+/// accounts remain untouched across program upgrades. Setting a rail's fee to
+/// `0` disables that rail; setting `fees_enabled` to `false` makes registration
+/// free.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct PricingConfig {
+    pub header: AccountHeader,
+    pub network_id: u32,
+    pub usdt_mint: ArchAddress,
+    pub usdt_treasury_ata: ArchAddress,
+    /// Flat registration fee in USDT base units (6 decimals; e.g. `5_000_000` = $5.00).
+    pub usdt_fee: u64,
+    pub abtc_mint: ArchAddress,
+    pub abtc_treasury_ata: ArchAddress,
+    /// Flat registration fee in aBTC base units (8 decimals / satoshis).
+    pub abtc_fee: u64,
+    pub fees_enabled: bool,
 }
 
 pub fn encode_state<T: BorshSerialize>(state: &T) -> Vec<u8> {

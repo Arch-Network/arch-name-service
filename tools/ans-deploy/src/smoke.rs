@@ -2,7 +2,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ans_protocol::{
     derive::{
-        derive_listing_address, derive_name_address, derive_record_address, derive_reverse_address,
+        derive_listing_address, derive_name_address, derive_pricing_address, derive_record_address,
+        derive_reverse_address,
     },
     name::name_hash,
     resolve::{resolve_owner, resolve_primary, resolve_record, AccountAt},
@@ -74,6 +75,11 @@ pub fn run_smoke(
             .with_context(|| format!("load smoke owner keypair from {owner_key_path}"))
     };
 
+    let pricing_config = Pubkey::new_from_array(derive_pricing_address(
+        program_id.serialize(),
+        registry.network_id,
+        &registry.namespace,
+    ));
     let register_ix = Instruction {
         program_id,
         accounts: vec![
@@ -81,6 +87,7 @@ pub fn run_smoke(
             AccountMeta::new_readonly(registry_config, false),
             AccountMeta::new(name_account, false),
             AccountMeta::new_readonly(system_program, false),
+            AccountMeta::new_readonly(pricing_config, false),
         ],
         data: to_vec(&NameInstruction::Register {
             label: label.clone(),
