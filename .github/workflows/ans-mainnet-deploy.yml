@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: preflight
-        options: [preflight, deploy, upgrade, initialize, publish-idl, set-pricing, smoke]
+        options: [preflight, deploy, upgrade, initialize, publish-idl, set-pricing, sync-abtc-fee, smoke]
       dry_run:
         description: "Print the deployment manifest without sending transactions"
         type: boolean
@@ -19,18 +19,28 @@ on:
         type: boolean
         required: true
         default: false
+      pricing_treasury_owner:
+        description: "Treasury wallet pubkey (hex or base58); derives missing USDT/aBTC treasury ATAs"
+        type: string
+        required: false
+        default: ""
+      pricing_create_treasury_atas:
+        description: "Idempotently create missing treasury ATAs for pricing_treasury_owner before set-pricing"
+        type: boolean
+        required: false
+        default: false
       pricing_usdt_mint:
-        description: "USDT mint pubkey (hex or base58) for operation=set-pricing"
+        description: "USDT/aUSD mint pubkey (hex or base58) for operation=set-pricing"
         type: string
         required: false
         default: ""
       pricing_usdt_treasury_ata:
-        description: "USDT treasury ATA pubkey (hex or base58) for operation=set-pricing"
+        description: "USDT/aUSD treasury ATA pubkey (hex or base58); optional if pricing_treasury_owner is set"
         type: string
         required: false
         default: ""
       pricing_usdt_fee:
-        description: "Flat USDT registration fee in base units (6 decimals; e.g. 1000000 = $1.00)"
+        description: "Flat USDT/aUSD registration fee in base units (6 decimals; e.g. 1000000 = $1.00)"
         type: string
         required: false
         default: ""
@@ -40,12 +50,12 @@ on:
         required: false
         default: ""
       pricing_abtc_treasury_ata:
-        description: "aBTC treasury ATA pubkey (hex or base58) for operation=set-pricing"
+        description: "aBTC treasury ATA pubkey (hex or base58); optional if pricing_treasury_owner is set"
         type: string
         required: false
         default: ""
       pricing_abtc_fee:
-        description: "Flat aBTC registration fee in satoshis (8 decimals)"
+        description: "Flat aBTC fee in satoshis (8 decimals), or 'auto' to price from Arch Prime mainnet oracle"
         type: string
         required: false
         default: ""
@@ -71,6 +81,8 @@ jobs:
       DRY_RUN: ${{ inputs.dry_run }}
       CI_ARCH_RPC_URL: ${{ secrets.ARCH_RPC_URL }}
       CONFIRM_MAINNET_SMOKE: ${{ inputs.confirm_mainnet_smoke && '1' || '0' }}
+      PRICING_TREASURY_OWNER: ${{ inputs.pricing_treasury_owner }}
+      PRICING_CREATE_TREASURY_ATAS: ${{ inputs.pricing_create_treasury_atas && '1' || '0' }}
       PRICING_USDT_MINT: ${{ inputs.pricing_usdt_mint }}
       PRICING_USDT_TREASURY_ATA: ${{ inputs.pricing_usdt_treasury_ata }}
       PRICING_USDT_FEE: ${{ inputs.pricing_usdt_fee }}
@@ -143,7 +155,7 @@ jobs:
           set -euo pipefail
           mkdir -p deployments
           case "${{ inputs.operation }}" in
-            preflight|initialize|smoke|publish-idl|set-pricing)
+            preflight|initialize|smoke|publish-idl|set-pricing|sync-abtc-fee)
               ACTION="${{ inputs.operation }}"
               ;;
             deploy|upgrade)

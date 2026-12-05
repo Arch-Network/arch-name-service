@@ -14,18 +14,28 @@ on:
         type: boolean
         required: true
         default: true
+      pricing_treasury_owner:
+        description: "Treasury wallet pubkey (hex or base58); derives missing USDT/aBTC treasury ATAs"
+        type: string
+        required: false
+        default: ""
+      pricing_create_treasury_atas:
+        description: "Idempotently create missing treasury ATAs for pricing_treasury_owner before set-pricing"
+        type: boolean
+        required: false
+        default: false
       pricing_usdt_mint:
-        description: "USDT mint pubkey (hex or base58) for operation=set-pricing"
+        description: "USDT/aUSD mint pubkey (hex or base58) for operation=set-pricing"
         type: string
         required: false
         default: ""
       pricing_usdt_treasury_ata:
-        description: "USDT treasury ATA pubkey (hex or base58) for operation=set-pricing"
+        description: "USDT/aUSD treasury ATA pubkey (hex or base58); optional if pricing_treasury_owner is set"
         type: string
         required: false
         default: ""
       pricing_usdt_fee:
-        description: "Flat USDT registration fee in base units (6 decimals; e.g. 1000000 = $1.00)"
+        description: "Flat USDT/aUSD registration fee in base units (6 decimals; e.g. 1000000 = $1.00)"
         type: string
         required: false
         default: ""
@@ -35,7 +45,7 @@ on:
         required: false
         default: ""
       pricing_abtc_treasury_ata:
-        description: "aBTC treasury ATA pubkey (hex or base58) for operation=set-pricing"
+        description: "aBTC treasury ATA pubkey (hex or base58); optional if pricing_treasury_owner is set"
         type: string
         required: false
         default: ""
@@ -65,6 +75,8 @@ jobs:
       NETWORK: testnet
       DRY_RUN: ${{ inputs.dry_run }}
       CI_ARCH_RPC_URL: ${{ secrets.ARCH_RPC_URL }}
+      PRICING_TREASURY_OWNER: ${{ inputs.pricing_treasury_owner }}
+      PRICING_CREATE_TREASURY_ATAS: ${{ inputs.pricing_create_treasury_atas && '1' || '0' }}
       PRICING_USDT_MINT: ${{ inputs.pricing_usdt_mint }}
       PRICING_USDT_TREASURY_ATA: ${{ inputs.pricing_usdt_treasury_ata }}
       PRICING_USDT_FEE: ${{ inputs.pricing_usdt_fee }}

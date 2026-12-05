@@ -1,9 +1,14 @@
 mod elf_upload;
 mod idl;
+mod oracle;
 mod smoke;
 mod tx;
 
-use std::{env, fs, path::Path};
+use std::{
+    env, fs,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use ans_protocol::{
     derive::{derive_config_address, derive_pricing_address},
@@ -352,15 +357,25 @@ fn main() -> Result<()> {
                 profile.network_id,
                 ARCH_NAMESPACE,
             ));
+            let treasury_owner = parse_optional_env_pubkey("PRICING_TREASURY_OWNER")?;
             let usdt_mint = parse_env_pubkey("PRICING_USDT_MINT")?;
-            let usdt_treasury_ata = parse_env_pubkey("PRICING_USDT_TREASURY_ATA")?;
-            let usdt_fee = parse_env_u64("PRICING_USDT_FEE", 0)?;
             let abtc_mint = parse_env_pubkey("PRICING_ABTC_MINT")?;
-            let abtc_treasury_ata = parse_env_pubkey("PRICING_ABTC_TREASURY_ATA")?;
-            let abtc_fee = parse_env_u64("PRICING_ABTC_FEE", 0)?;
+            let usdt_treasury_ata = resolve_treasury_ata(
+                "PRICING_USDT_TREASURY_ATA",
+                treasury_owner,
+                usdt_mint,
+            )?;
+            let abtc_treasury_ata = resolve_treasury_ata(
+                "PRICING_ABTC_TREASURY_ATA",
+                treasury_owner,
+                abtc_mint,
+            )?;
+            let usdt_fee = parse_env_u64("PRICING_USDT_FEE", 0)?;
+            let abtc_fee = resolve_abtc_fee(&client, profile, usdt_fee)?;
             let fees_enabled = env_flag("PRICING_FEES_ENABLED");
+            let create_atas = env_flag("PRICING_CREATE_TREASURY_ATAS");
             println!(
-                "Pricing PDA: {pricing_config} (fees_enabled={fees_enabled}, usdt_fee={usdt_fee}, abtc_fee={abtc_fee})"
+                "Pricing PDA: {pricing_config} (fees_enabled={fees_enabled}, usdt_fee={usdt_fee}, abtc_fee={abtc_fee}, usdt_ata={usdt_treasury_ata}, abtc_ata={abtc_treasury_ata})"
             );
             if dry_run {
                 println!("DRY RUN: set-pricing transaction not sent.");
@@ -372,51 +387,146 @@ fn main() -> Result<()> {
                 if !registry_initialized {
                     bail!("registry is not initialized; run initialize before set-pricing");
                 }
+                if create_atas {
+                    let Some(owner) = treasury_owner else {
+                        bail!("PRICING_CREATE_TREASURY_ATAS=1 requires PRICING_TREASURY_OWNER");
+                    };
+                    for (label, mint, ata) in [
+                        ("usdt", usdt_mint, usdt_treasury_ata),
+                        ("abtc", abtc_mint, abtc_treasury_ata),
+                    ] {
+                        if mint.serialize() == [0u8; 32] {
+                            continue;
+                        }
+                        if client.read_account_info(ata).is_ok() {
+                            println!("Treasury {label} ATA {ata} already exists.");
+                            continue;
+                        }
+                        let authority_keypair = namespace_authority_keypair(&authority_path)?;
+                        let ix = create_ata_idempotent_ix(namespace_authority, ata, owner, mint);
+                        let txid = send_and_confirm(
+                            &client,
+                            &config,
+                            ix,
+                            namespace_authority,
+                            vec![authority_keypair],
+                            &format!("create_{label}_treasury_ata"),
+                        )?;
+                        deployment.transactions.push(TransactionRecord {
+                            operation: format!("create_{label}_treasury_ata"),
+                            txid,
+                        });
+                        println!("Created treasury {label} ATA {ata}.");
+                    }
+                }
                 let authority_keypair = namespace_authority_keypair(&authority_path)?;
-                let instruction = Instruction {
-                    program_id,
-                    accounts: vec![
-                        AccountMeta::new(namespace_authority, true),
-                        AccountMeta::new_readonly(registry_config, false),
-                        AccountMeta::new(pricing_config, false),
-                        AccountMeta::new_readonly(Pubkey::system_program(), false),
-                    ],
-                    data: to_vec(&NameInstruction::SetPricing {
-                        usdt_mint: usdt_mint.serialize(),
-                        usdt_treasury_ata: usdt_treasury_ata.serialize(),
-                        usdt_fee,
-                        abtc_mint: abtc_mint.serialize(),
-                        abtc_treasury_ata: abtc_treasury_ata.serialize(),
-                        abtc_fee,
-                        fees_enabled,
-                    })?,
-                };
-                let txid = send_and_confirm(
+                let txid = send_set_pricing(
                     &client,
                     &config,
-                    instruction,
+                    program_id,
                     namespace_authority,
-                    vec![authority_keypair],
-                    "set_pricing",
+                    authority_keypair,
+                    registry_config,
+                    pricing_config,
+                    usdt_mint,
+                    usdt_treasury_ata,
+                    usdt_fee,
+                    abtc_mint,
+                    abtc_treasury_ata,
+                    abtc_fee,
+                    fees_enabled,
                 )?;
-                let stored = client
-                    .read_account_info(pricing_config)
-                    .context("read pricing config after set_pricing")?;
-                let decoded = decode_state::<PricingConfig>(&stored.data)
-                    .context("decode pricing config after set_pricing")?;
-                if decoded.header.discriminator != PRICING_CONFIG_DISCRIMINATOR
-                    || decoded.fees_enabled != fees_enabled
-                    || decoded.usdt_fee != usdt_fee
-                    || decoded.abtc_fee != abtc_fee
-                {
-                    bail!("pricing config verification failed after set_pricing");
-                }
                 deployment.transactions.push(TransactionRecord {
                     operation: "set_pricing".to_owned(),
                     txid,
                 });
                 fs::write(&output_path, serde_json::to_vec_pretty(&deployment)?)?;
                 println!("Pricing config updated and verified.");
+            }
+        }
+        "sync-abtc-fee" => {
+            if !profile.mainnet_enabled {
+                bail!("sync-abtc-fee reads Arch Prime mainnet on-chain oracles; run with NETWORK=mainnet");
+            }
+            let pricing_config = Pubkey::new_from_array(derive_pricing_address(
+                program_id.serialize(),
+                profile.network_id,
+                ARCH_NAMESPACE,
+            ));
+            let Ok(account) = client.read_account_info(pricing_config) else {
+                println!(
+                    "Pricing PDA {pricing_config} is not initialized yet; skipping aBTC fee sync."
+                );
+                return Ok(());
+            };
+            if account.owner != program_id {
+                bail!("pricing config {pricing_config} is not owned by program {program_id}");
+            }
+            let current = decode_state::<PricingConfig>(&account.data)
+                .context("decode existing PricingConfig")?;
+            if !current.fees_enabled || current.usdt_fee == 0 {
+                println!(
+                    "Pricing fees are disabled or usdt_fee=0 (fees_enabled={}, usdt_fee={}); skipping aBTC fee sync.",
+                    current.fees_enabled, current.usdt_fee
+                );
+                return Ok(());
+            }
+            let now_unix = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .context("system clock before UNIX_EPOCH")?
+                .as_secs() as i64;
+            let quote = oracle::fetch_mainnet_btc_usd(&client, now_unix)?;
+            let target_abtc_fee = oracle::compute_abtc_fee_sats(current.usdt_fee, quote.price_usd)?;
+            let min_drift_bps = parse_env_u64("ABTC_SYNC_MIN_DRIFT_BPS", 500)?;
+            let force = env_flag("FORCE_SYNC");
+            let (exceeds_drift, drift_bps) =
+                oracle::check_drift_bps(current.abtc_fee, target_abtc_fee, min_drift_bps);
+            println!(
+                "Oracle ({}) BTC/USD=${:.2} (age {}s) | current_abtc_fee={} sats -> target={} sats (drift={} bps, min={} bps, force={})",
+                quote.source,
+                quote.price_usd,
+                now_unix.saturating_sub(quote.publish_time),
+                current.abtc_fee,
+                target_abtc_fee,
+                drift_bps,
+                min_drift_bps,
+                force
+            );
+            if !force && !exceeds_drift {
+                println!("Drift below threshold; no on-chain update needed.");
+                return Ok(());
+            }
+            if target_abtc_fee == current.abtc_fee {
+                println!("Target aBTC fee already matches on-chain value; skipping.");
+                return Ok(());
+            }
+            if dry_run {
+                println!("DRY RUN: would update abtc_fee to {target_abtc_fee} sats.");
+            } else {
+                require_namespace_authority_payer(&deployment.namespace_authority_payer, profile)?;
+                let authority_keypair = namespace_authority_keypair(&authority_path)?;
+                let txid = send_set_pricing(
+                    &client,
+                    &config,
+                    program_id,
+                    namespace_authority,
+                    authority_keypair,
+                    registry_config,
+                    pricing_config,
+                    Pubkey::new_from_array(current.usdt_mint),
+                    Pubkey::new_from_array(current.usdt_treasury_ata),
+                    current.usdt_fee,
+                    Pubkey::new_from_array(current.abtc_mint),
+                    Pubkey::new_from_array(current.abtc_treasury_ata),
+                    target_abtc_fee,
+                    current.fees_enabled,
+                )?;
+                deployment.transactions.push(TransactionRecord {
+                    operation: "sync_abtc_fee".to_owned(),
+                    txid,
+                });
+                fs::write(&output_path, serde_json::to_vec_pretty(&deployment)?)?;
+                println!("Synced abtc_fee to {target_abtc_fee} sats and verified.");
             }
         }
         _ => unreachable!("parse_args validates action"),
@@ -431,9 +541,9 @@ fn parse_args() -> Result<(String, bool)> {
         match arg.as_str() {
             "--dry-run" => dry_run = true,
             "preflight" | "fund" | "deploy" | "initialize" | "smoke" | "publish-idl"
-            | "set-pricing" => action = arg,
+            | "set-pricing" | "sync-abtc-fee" => action = arg,
             _ => bail!(
-                "usage: ans-deploy [preflight|fund|deploy|initialize|smoke|publish-idl|set-pricing] [--dry-run]"
+                "usage: ans-deploy [preflight|fund|deploy|initialize|smoke|publish-idl|set-pricing|sync-abtc-fee] [--dry-run]"
             ),
         }
     }
@@ -612,10 +722,162 @@ fn parse_env_u64(name: &str, default: u64) -> Result<u64> {
     }
 }
 
-fn parse_env_pubkey(name: &str) -> Result<Pubkey> {
+const TOKEN_PROGRAM_ID_BYTES: [u8; 32] = [
+    6, 221, 246, 225, 185, 234, 132, 65, 44, 16, 184, 223, 2, 28, 16, 15, 200, 135, 25, 7, 195, 9,
+    195, 53, 53, 222, 32, 156, 52, 23, 99, 191,
+];
+
+const ASSOCIATED_TOKEN_PROGRAM_ID_BYTES: [u8; 32] = [
+    140, 151, 35, 17, 132, 146, 123, 119, 181, 241, 128, 17, 143, 204, 104, 52, 20, 183, 124, 82,
+    30, 90, 119, 8, 28, 247, 29, 95, 96, 106, 83, 132,
+];
+
+fn derive_ata(wallet: Pubkey, mint: Pubkey) -> Pubkey {
+    let token_program = Pubkey::new_from_array(TOKEN_PROGRAM_ID_BYTES);
+    let ata_program = Pubkey::new_from_array(ASSOCIATED_TOKEN_PROGRAM_ID_BYTES);
+    Pubkey::find_program_address(
+        &[
+            &wallet.serialize(),
+            &token_program.serialize(),
+            &mint.serialize(),
+        ],
+        &ata_program,
+    )
+    .0
+}
+
+fn create_ata_idempotent_ix(
+    funder: Pubkey,
+    ata: Pubkey,
+    wallet: Pubkey,
+    mint: Pubkey,
+) -> Instruction {
+    let token_program = Pubkey::new_from_array(TOKEN_PROGRAM_ID_BYTES);
+    let ata_program = Pubkey::new_from_array(ASSOCIATED_TOKEN_PROGRAM_ID_BYTES);
+    Instruction {
+        program_id: ata_program,
+        accounts: vec![
+            AccountMeta::new(funder, true),
+            AccountMeta::new(ata, false),
+            AccountMeta::new_readonly(wallet, false),
+            AccountMeta::new_readonly(mint, false),
+            AccountMeta::new_readonly(Pubkey::system_program(), false),
+            AccountMeta::new_readonly(token_program, false),
+        ],
+        data: vec![1], // CreateIdempotent
+    }
+}
+
+fn resolve_treasury_ata(
+    env_name: &str,
+    treasury_owner: Option<Pubkey>,
+    mint: Pubkey,
+) -> Result<Pubkey> {
+    if let Some(explicit) = parse_optional_env_pubkey(env_name)? {
+        return Ok(explicit);
+    }
+    if let Some(owner) = treasury_owner {
+        if mint.serialize() != [0u8; 32] {
+            return Ok(derive_ata(owner, mint));
+        }
+    }
+    Ok(Pubkey::new_from_array([0; 32]))
+}
+
+fn resolve_abtc_fee(
+    client: &ArchRpcClient,
+    profile: &NetworkProfile,
+    usdt_fee: u64,
+) -> Result<u64> {
+    if let Ok(raw) = env::var("PRICING_ABTC_FEE") {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("auto") {
+            if !profile.mainnet_enabled {
+                bail!("PRICING_ABTC_FEE=auto is only supported on mainnet (uses Arch Prime live oracle)");
+            }
+            let now_unix = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .context("system clock before UNIX_EPOCH")?
+                .as_secs() as i64;
+            let quote = oracle::fetch_mainnet_btc_usd(client, now_unix)?;
+            let sats = oracle::compute_abtc_fee_sats(usdt_fee, quote.price_usd)?;
+            println!(
+                "Resolved PRICING_ABTC_FEE=auto from {} (BTC/USD=${:.2}) -> {} sats",
+                quote.source, quote.price_usd, sats
+            );
+            return Ok(sats);
+        }
+        if !trimmed.is_empty() {
+            return trimmed
+                .parse::<u64>()
+                .context("PRICING_ABTC_FEE must be an unsigned integer or 'auto'");
+        }
+    }
+    Ok(0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_set_pricing(
+    client: &ArchRpcClient,
+    config: &Config,
+    program_id: Pubkey,
+    namespace_authority: Pubkey,
+    authority_keypair: arch_program::bitcoin::key::Keypair,
+    registry_config: Pubkey,
+    pricing_config: Pubkey,
+    usdt_mint: Pubkey,
+    usdt_treasury_ata: Pubkey,
+    usdt_fee: u64,
+    abtc_mint: Pubkey,
+    abtc_treasury_ata: Pubkey,
+    abtc_fee: u64,
+    fees_enabled: bool,
+) -> Result<String> {
+    let instruction = Instruction {
+        program_id,
+        accounts: vec![
+            AccountMeta::new(namespace_authority, true),
+            AccountMeta::new_readonly(registry_config, false),
+            AccountMeta::new(pricing_config, false),
+            AccountMeta::new_readonly(Pubkey::system_program(), false),
+        ],
+        data: to_vec(&NameInstruction::SetPricing {
+            usdt_mint: usdt_mint.serialize(),
+            usdt_treasury_ata: usdt_treasury_ata.serialize(),
+            usdt_fee,
+            abtc_mint: abtc_mint.serialize(),
+            abtc_treasury_ata: abtc_treasury_ata.serialize(),
+            abtc_fee,
+            fees_enabled,
+        })?,
+    };
+    let txid = send_and_confirm(
+        client,
+        config,
+        instruction,
+        namespace_authority,
+        vec![authority_keypair],
+        "set_pricing",
+    )?;
+    let stored = client
+        .read_account_info(pricing_config)
+        .context("read pricing config after set_pricing")?;
+    let decoded = decode_state::<PricingConfig>(&stored.data)
+        .context("decode pricing config after set_pricing")?;
+    if decoded.header.discriminator != PRICING_CONFIG_DISCRIMINATOR
+        || decoded.fees_enabled != fees_enabled
+        || decoded.usdt_fee != usdt_fee
+        || decoded.abtc_fee != abtc_fee
+    {
+        bail!("pricing config verification failed after set_pricing");
+    }
+    Ok(txid)
+}
+
+fn parse_optional_env_pubkey(name: &str) -> Result<Option<Pubkey>> {
     let raw = match env::var(name) {
         Ok(v) if !v.trim().is_empty() => v.trim().to_owned(),
-        _ => return Ok(Pubkey::new_from_array([0; 32])),
+        _ => return Ok(None),
     };
     if raw.len() == 64 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
         let mut out = [0u8; 32];
@@ -623,8 +885,13 @@ fn parse_env_pubkey(name: &str) -> Result<Pubkey> {
             out[i] = u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16)
                 .with_context(|| format!("decode hex byte {i} of {name}"))?;
         }
-        return Ok(Pubkey::new_from_array(out));
+        return Ok(Some(Pubkey::new_from_array(out)));
     }
     raw.parse::<Pubkey>()
+        .map(Some)
         .map_err(|err| anyhow::anyhow!("{name} is not a valid 64-char hex or base58 pubkey: {err:?}"))
+}
+
+fn parse_env_pubkey(name: &str) -> Result<Pubkey> {
+    Ok(parse_optional_env_pubkey(name)?.unwrap_or_else(|| Pubkey::new_from_array([0; 32])))
 }
