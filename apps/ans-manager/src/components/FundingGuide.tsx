@@ -57,7 +57,7 @@ export function FundingGuide({
   const toggleLabel = insufficient
     ? `Need ${selectedLabel} to register`
     : usdtEnabled && abtcEnabled
-      ? "Need USDT or aBTC? How to get them"
+      ? "Need aUSD or aBTC? How to get them"
       : `Need ${selectedLabel}? How to get it`;
 
   return (
@@ -120,8 +120,8 @@ export function FundingGuide({
             ) : null}
             {usdtEnabled ? (
               <li>
-                <strong>Get USDT on Arch:</strong> Swap{" "}
-                <span className="mono">aBTC ↔ USDT</span> in the{" "}
+                <strong>Get aUSD (Arch USD):</strong> Swap{" "}
+                <span className="mono">aBTC ↔ aUSD</span> in the{" "}
                 <strong>Arch Wallet</strong> Swap tab or on{" "}
                 <a href={ARCH_TERMINAL_URL} target="_blank" rel="noreferrer">
                   Arch Terminal
@@ -133,7 +133,7 @@ export function FundingGuide({
               <strong>Transfer from another Arch wallet:</strong> Send{" "}
               {usdtEnabled && abtcEnabled ? (
                 <>
-                  <span className="mono">USDT</span> or <span className="mono">aBTC</span>
+                  <span className="mono">aUSD</span> or <span className="mono">aBTC</span>
                 </>
               ) : (
                 <span className="mono">{selectedLabel}</span>

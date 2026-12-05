@@ -112,17 +112,17 @@ describe("RegisterView pricing & funding guide", () => {
     expect((submit as HTMLButtonElement).disabled).toBe(false);
 
     const guideToggle = screen.getByRole("button", {
-      name: /Need USDT or aBTC\? How to get them/i,
+      name: /Need aUSD or aBTC\? How to get them/i,
     });
     expect(guideToggle.getAttribute("aria-expanded")).toBe("false");
 
-    // Switching to unfunded USDT opens the guide and offers a 1-click switch back to aBTC.
-    fireEvent.click(screen.getByRole("button", { name: "USDT" }));
+    // Switching to unfunded aUSD opens the guide and offers a 1-click switch back to aBTC.
+    fireEvent.click(screen.getByRole("button", { name: "aUSD" }));
     await waitFor(() => {
-      expect(screen.getAllByText("$5.00 USDT").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText("$5.00 aUSD").length).toBeGreaterThanOrEqual(1);
     });
     expect(
-      (screen.getByRole("button", { name: "Insufficient USDT balance" }) as HTMLButtonElement)
+      (screen.getByRole("button", { name: "Insufficient aUSD balance" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
     const switchBtn = screen.getByRole("button", { name: /pay with aBTC instead/i });
@@ -132,7 +132,7 @@ describe("RegisterView pricing & funding guide", () => {
     });
   });
 
-  it("auto-expands the funding guide explaining USDT and aBTC when neither balance covers the fee", async () => {
+  it("auto-expands the funding guide explaining aUSD and aBTC when neither balance covers the fee", async () => {
     fetchPricingConfigMock.mockResolvedValue(makePricing());
     fetchBalancesMock.mockResolvedValue({ usdt: 0n, abtc: 0n });
 
@@ -141,10 +141,10 @@ describe("RegisterView pricing & funding guide", () => {
     await waitFor(() => {
       expect(screen.getByText(/wrapped BTC on Arch/i)).toBeTruthy();
     });
-    expect(screen.getByText(/Get USDT on Arch/i)).toBeTruthy();
+    expect(screen.getByText(/Get aUSD \(Arch USD\)/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Refresh balances" })).toBeTruthy();
     expect(
-      (screen.getByRole("button", { name: "Insufficient USDT balance" }) as HTMLButtonElement)
+      (screen.getByRole("button", { name: "Insufficient aUSD balance" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
   });
@@ -158,7 +158,7 @@ describe("RegisterView pricing & funding guide", () => {
       expect(screen.queryByText("Loading price…")).toBeNull();
     });
     expect(screen.queryByText("Pay with")).toBeNull();
-    expect(screen.queryByText(/Need USDT or aBTC/i)).toBeNull();
+    expect(screen.queryByText(/Need aUSD or aBTC/i)).toBeNull();
     expect(
       (screen.getByRole("button", { name: "Register alice.arch" }) as HTMLButtonElement).disabled,
     ).toBe(false);

@@ -17,7 +17,7 @@ export interface RegistrationTokenBalances {
 }
 
 export function registrationAssetLabel(asset: RegistrationPaymentAsset): string {
-  return asset === "Usdt" ? "USDT" : "aBTC";
+  return asset === "Usdt" ? "aUSD" : "aBTC";
 }
 
 export function availableRegistrationAssets(
@@ -89,7 +89,7 @@ function formatScaled(amount: bigint, decimals: number, minFractionDigits = 0): 
 }
 
 export function formatUsdtAmount(baseUnits: bigint): string {
-  return `${formatScaled(baseUnits, USDT_DECIMALS, 2)} USDT`;
+  return `${formatScaled(baseUnits, USDT_DECIMALS, 2)} aUSD`;
 }
 
 export function formatAbtcAmount(baseUnits: bigint): string {
@@ -111,7 +111,7 @@ export function formatRegistrationFeeDetail(
   amount: bigint,
   asset: RegistrationPaymentAsset,
 ): string {
-  if (asset === "Usdt") return `$${formatScaled(amount, USDT_DECIMALS, 2)} USDT`;
+  if (asset === "Usdt") return `$${formatScaled(amount, USDT_DECIMALS, 2)} aUSD`;
   return `${formatAbtcAmount(amount)} (${formatSats(amount)})`;
 }
 

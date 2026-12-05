@@ -54,12 +54,12 @@ describe("registration pricing helpers", () => {
     expect(hasSufficientRegistrationBalance(makePricing({ feesEnabled: false }), "Usdt", null)).toBe(true);
   });
 
-  it("formats USDT and aBTC amounts cleanly", () => {
-    expect(formatUsdtAmount(5_000_000n)).toBe("5.00 USDT");
-    expect(formatUsdtAmount(1_500_000n)).toBe("1.50 USDT");
-    expect(formatUsdtAmount(1_250_500n)).toBe("1.2505 USDT");
+  it("formats aUSD and aBTC amounts cleanly", () => {
+    expect(formatUsdtAmount(5_000_000n)).toBe("5.00 aUSD");
+    expect(formatUsdtAmount(1_500_000n)).toBe("1.50 aUSD");
+    expect(formatUsdtAmount(1_250_500n)).toBe("1.2505 aUSD");
     expect(formatAbtcAmount(5_000n)).toBe("0.00005 aBTC");
-    expect(formatRegistrationFeeDetail(5_000_000n, "Usdt")).toBe("$5.00 USDT");
+    expect(formatRegistrationFeeDetail(5_000_000n, "Usdt")).toBe("$5.00 aUSD");
     expect(formatRegistrationFeeDetail(5_000n, "Abtc")).toBe("0.00005 aBTC (5,000 sats)");
   });
 });

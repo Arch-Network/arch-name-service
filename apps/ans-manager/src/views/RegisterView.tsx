@@ -331,7 +331,7 @@ export function RegisterView() {
         </h1>
         <p className="checkout-subtitle">
           {feesEnabled && pricing
-            ? "Permanent on-chain ownership on Arch. Pay with USDT or aBTC."
+            ? "Permanent on-chain ownership on Arch. Pay with aUSD or aBTC."
             : network === "testnet"
               ? "Free on testnet with permanent ownership. Review your name and approve in your wallet."
               : "Permanent on-chain ownership on Arch Mainnet."}
