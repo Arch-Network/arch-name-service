@@ -8,7 +8,7 @@ import {
   registrationFeeForAsset,
 } from "../lib/registration-pricing";
 
-export const ARCH_TERMINAL_URL = "https://terminal.arch.network";
+export const ARCH_PRIME_URL = "https://app.arch.network";
 
 type FundingGuideProps = {
   pricing: PricingConfig;
@@ -112,8 +112,8 @@ export function FundingGuide({
                 <strong>Get aBTC (Arch Bitcoin):</strong>{" "}
                 <span className="mono">aBTC</span> is wrapped BTC on Arch — separate
                 from your Bitcoin L1 balance. Deposit or bridge BTC on{" "}
-                <a href={ARCH_TERMINAL_URL} target="_blank" rel="noreferrer">
-                  Arch Terminal
+                <a href={ARCH_PRIME_URL} target="_blank" rel="noreferrer">
+                  Arch Prime
                 </a>{" "}
                 to receive <span className="mono">aBTC</span>.
               </li>
@@ -123,8 +123,8 @@ export function FundingGuide({
                 <strong>Get aUSD (Arch USD):</strong> Swap{" "}
                 <span className="mono">aBTC ↔ aUSD</span> in the{" "}
                 <strong>Arch Wallet</strong> Swap tab or on{" "}
-                <a href={ARCH_TERMINAL_URL} target="_blank" rel="noreferrer">
-                  Arch Terminal
+                <a href={ARCH_PRIME_URL} target="_blank" rel="noreferrer">
+                  Arch Prime
                 </a>
                 .
               </li>

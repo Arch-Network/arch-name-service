@@ -142,6 +142,11 @@ describe("RegisterView pricing & funding guide", () => {
       expect(screen.getByText(/wrapped BTC on Arch/i)).toBeTruthy();
     });
     expect(screen.getByText(/Get aUSD \(Arch USD\)/i)).toBeTruthy();
+    expect(
+      screen.getAllByRole("link", { name: "Arch Prime" }).every(
+        (link) => link.getAttribute("href") === "https://app.arch.network",
+      ),
+    ).toBe(true);
     expect(screen.getByRole("button", { name: "Refresh balances" })).toBeTruthy();
     expect(
       (screen.getByRole("button", { name: "Insufficient aUSD balance" }) as HTMLButtonElement)
