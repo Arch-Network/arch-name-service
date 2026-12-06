@@ -160,6 +160,34 @@
         { "name": "abtc_fee", "type": "u64" },
         { "name": "fees_enabled", "type": "bool" }
       ]
+    },
+    {
+      "name": "set_tiered_pricing",
+      "discriminator": [17],
+      "accounts": [
+        { "name": "authority", "writable": true, "signer": true },
+        { "name": "config" },
+        { "name": "pricing_config", "writable": true },
+        { "name": "system_program" }
+      ],
+      "args": [
+        { "name": "usdt_mint", "type": "pubkey" },
+        { "name": "usdt_treasury_ata", "type": "pubkey" },
+        { "name": "usdt_fee_5plus", "type": "u64" },
+        { "name": "usdt_fee_4", "type": "u64" },
+        { "name": "usdt_fee_3", "type": "u64" },
+        { "name": "usdt_fee_2", "type": "u64" },
+        { "name": "usdt_fee_1", "type": "u64" },
+        { "name": "abtc_mint", "type": "pubkey" },
+        { "name": "abtc_treasury_ata", "type": "pubkey" },
+        { "name": "abtc_fee_5plus", "type": "u64" },
+        { "name": "abtc_fee_4", "type": "u64" },
+        { "name": "abtc_fee_3", "type": "u64" },
+        { "name": "abtc_fee_2", "type": "u64" },
+        { "name": "abtc_fee_1", "type": "u64" },
+        { "name": "grace_period_secs", "type": "u64" },
+        { "name": "fees_enabled", "type": "bool" }
+      ]
     }
   ],
   "accounts": [
@@ -340,7 +368,16 @@
           { "name": "abtc_mint", "type": "pubkey" },
           { "name": "abtc_treasury_ata", "type": "pubkey" },
           { "name": "abtc_fee", "type": "u64" },
-          { "name": "fees_enabled", "type": "bool" }
+          { "name": "fees_enabled", "type": "bool" },
+          { "name": "usdt_fee_4", "type": "u64" },
+          { "name": "usdt_fee_3", "type": "u64" },
+          { "name": "usdt_fee_2", "type": "u64" },
+          { "name": "usdt_fee_1", "type": "u64" },
+          { "name": "abtc_fee_4", "type": "u64" },
+          { "name": "abtc_fee_3", "type": "u64" },
+          { "name": "abtc_fee_2", "type": "u64" },
+          { "name": "abtc_fee_1", "type": "u64" },
+          { "name": "grace_period_secs", "type": "u64" }
         ]
       }
     }

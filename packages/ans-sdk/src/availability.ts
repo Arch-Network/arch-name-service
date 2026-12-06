@@ -3,7 +3,9 @@ import {
   validateHeader,
   NAME_ACCOUNT_DISCRIMINATOR,
 } from "./codec/state.js";
+import { DEFAULT_GRACE_PERIOD_SECS } from "./constants.js";
 import { AnsError } from "./errors.js";
+import { getNameLifecycle } from "./pricing.js";
 import type { NameAccount } from "./types.js";
 
 export type NameAvailability = "available" | "taken" | "unavailable";
@@ -23,12 +25,13 @@ export function isBlankAccountData(data: Uint8Array): boolean {
 }
 
 /**
- * Classify raw name-PDA bytes the same way the registry should: initialized
- * accounts are taken, blank/missing data is available, anything else is not a
- * usable registration slot.
+ * Classify raw name-PDA bytes the same way the registry should: permanent,
+ * active, and in-grace accounts are taken; blank/missing data and expired
+ * past-grace accounts are available; anything else is not a usable slot.
  */
 export function classifyNameAccountData(
   data: Uint8Array | null | undefined,
+  options?: { nowSecs?: bigint; gracePeriodSecs?: bigint },
 ): ClassifiedNameAccount {
   if (!data || isBlankAccountData(data)) {
     return { availability: "available", account: null };
@@ -36,6 +39,14 @@ export function classifyNameAccountData(
   try {
     const account = decodeNameAccount(data);
     validateHeader(account.header, NAME_ACCOUNT_DISCRIMINATOR);
+    const lifecycle = getNameLifecycle(
+      account,
+      options?.gracePeriodSecs ?? DEFAULT_GRACE_PERIOD_SECS,
+      options?.nowSecs,
+    );
+    if (lifecycle === "expired") {
+      return { availability: "available", account: null };
+    }
     return { availability: "taken", account };
   } catch {
     return { availability: "unavailable", account: null };

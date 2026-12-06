@@ -32,10 +32,21 @@ function shortAddress(bytes: Uint8Array): string {
 
 export function describeAnsInstruction(ix: NameInstruction): ActivityAction {
   switch (ix.kind) {
-    case "Register":
-      return { title: "Registered", detail: null };
-    case "Renew":
-      return { title: "Renewed", detail: null };
+    case "Register": {
+      if (ix.durationSlots === 0n) return { title: "Registered", detail: null };
+      const yrs = Number(ix.durationSlots);
+      return {
+        title: "Registered",
+        detail: `${yrs} ${yrs === 1 ? "year" : "years"}`,
+      };
+    }
+    case "Renew": {
+      const yrs = ix.durationSlots > 0n ? Number(ix.durationSlots) : 1;
+      return {
+        title: "Renewed",
+        detail: `+${yrs} ${yrs === 1 ? "year" : "years"}`,
+      };
+    }
     case "Transfer":
       return { title: "Transferred", detail: `to ${shortAddress(ix.newOwner)}` };
     case "SetRecord":
@@ -65,6 +76,7 @@ export function describeAnsInstruction(ix: NameInstruction): ActivityAction {
     case "UpdateConfig":
       return { title: "Registry config updated", detail: null };
     case "SetPricing":
+    case "SetTieredPricing":
       return {
         title: "Registration pricing updated",
         detail: ix.feesEnabled ? "fees enabled" : "fees disabled",

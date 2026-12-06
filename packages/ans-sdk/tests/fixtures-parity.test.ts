@@ -118,6 +118,7 @@ describe("Rust fixture parity", () => {
   it("round-trips account codecs against Rust bytes", () => {
     const registryBytes = hexToBytes(fixtures.accounts.registry_config);
     const pricingBytes = hexToBytes(fixtures.accounts.pricing_config);
+    const pricingV2Bytes = hexToBytes(fixtures.accounts.pricing_config_v2);
     const nameBytes = hexToBytes(fixtures.accounts.name_account);
     const recordBytes = hexToBytes(fixtures.accounts.record_account);
     const reverseBytes = hexToBytes(fixtures.accounts.reverse_account);
@@ -127,6 +128,9 @@ describe("Rust fixture parity", () => {
     );
     expect(Buffer.from(encodePricingConfig(decodePricingConfig(pricingBytes))).toString("hex")).toBe(
       fixtures.accounts.pricing_config,
+    );
+    expect(Buffer.from(encodePricingConfig(decodePricingConfig(pricingV2Bytes))).toString("hex")).toBe(
+      fixtures.accounts.pricing_config_v2,
     );
     expect(Buffer.from(encodeNameAccount(decodeNameAccount(nameBytes))).toString("hex")).toBe(
       fixtures.accounts.name_account,
@@ -155,6 +159,11 @@ describe("Rust fixture parity", () => {
         encodeInstruction({ kind: "Register", label: "alice", durationSlots: 0n }),
       ).toString("hex"),
     ).toBe(fixtures.instructions.register);
+    expect(
+      Buffer.from(
+        encodeInstruction({ kind: "Renew", nameHash: hash, durationSlots: 2n }),
+      ).toString("hex"),
+    ).toBe(fixtures.instructions.renew);
     expect(
       Buffer.from(
         encodeInstruction({
@@ -195,6 +204,29 @@ describe("Rust fixture parity", () => {
         }),
       ).toString("hex"),
     ).toBe(fixtures.instructions.set_pricing);
+    expect(
+      Buffer.from(
+        encodeInstruction({
+          kind: "SetTieredPricing",
+          usdtMint: hexToBytes("11".repeat(32)),
+          usdtTreasuryAta: hexToBytes("12".repeat(32)),
+          usdtFee5Plus: 3_500_000n,
+          usdtFee4: 25_000_000n,
+          usdtFee3: 75_000_000n,
+          usdtFee2: 250_000_000n,
+          usdtFee1: 500_000_000n,
+          abtcMint: hexToBytes("21".repeat(32)),
+          abtcTreasuryAta: hexToBytes("22".repeat(32)),
+          abtcFee5Plus: 5_000n,
+          abtcFee4: 35_000n,
+          abtcFee3: 107_000n,
+          abtcFee2: 357_000n,
+          abtcFee1: 714_000n,
+          gracePeriodSecs: 7_776_000n,
+          feesEnabled: true,
+        }),
+      ).toString("hex"),
+    ).toBe(fixtures.instructions.set_tiered_pricing);
 
     for (const [key, hex] of Object.entries(fixtures.instructions)) {
       expect(decodeInstruction(hexToBytes(hex)).kind.length).toBeGreaterThan(0);

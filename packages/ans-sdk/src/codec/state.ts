@@ -1,8 +1,10 @@
 import {
+  DEFAULT_GRACE_PERIOD_SECS,
   LISTING_ACCOUNT_DISCRIMINATOR,
   NAME_ACCOUNT_DISCRIMINATOR,
   OFFER_ACCOUNT_DISCRIMINATOR,
   PRICING_CONFIG_DISCRIMINATOR,
+  PRICING_STATE_VERSION_V2,
   RECORD_ACCOUNT_DISCRIMINATOR,
   REGISTRY_CONFIG_DISCRIMINATOR,
   REVERSE_ACCOUNT_DISCRIMINATOR,
@@ -44,11 +46,27 @@ export function decodeHeader(reader: BorshReader): AccountHeader {
   };
 }
 
-export function validateHeader(header: AccountHeader, discriminator: Uint8Array): void {
+export function validateHeader(
+  header: AccountHeader,
+  discriminator: Uint8Array,
+  expectedVersion: number = STATE_VERSION,
+): void {
   if (!bytesEqual(header.discriminator, discriminator)) {
     throw new AnsError("InvalidDiscriminator");
   }
-  if (!header.initialized || header.stateVersion !== STATE_VERSION) {
+  if (!header.initialized || header.stateVersion !== expectedVersion) {
+    throw new AnsError("UnsupportedAccountVersion");
+  }
+}
+
+export function validatePricingHeader(header: AccountHeader): void {
+  if (!bytesEqual(header.discriminator, PRICING_CONFIG_DISCRIMINATOR)) {
+    throw new AnsError("InvalidDiscriminator");
+  }
+  if (
+    !header.initialized ||
+    (header.stateVersion !== STATE_VERSION && header.stateVersion !== PRICING_STATE_VERSION_V2)
+  ) {
     throw new AnsError("UnsupportedAccountVersion");
   }
 }
@@ -316,31 +334,90 @@ export function encodePricingConfig(pricing: PricingConfig): Uint8Array {
     .pubkey(pricing.abtcTreasuryAta)
     .u64(pricing.abtcFee)
     .bool(pricing.feesEnabled);
+  if (pricing.header.stateVersion === PRICING_STATE_VERSION_V2) {
+    writer
+      .u64(pricing.usdtFee4)
+      .u64(pricing.usdtFee3)
+      .u64(pricing.usdtFee2)
+      .u64(pricing.usdtFee1)
+      .u64(pricing.abtcFee4)
+      .u64(pricing.abtcFee3)
+      .u64(pricing.abtcFee2)
+      .u64(pricing.abtcFee1)
+      .u64(pricing.gracePeriodSecs);
+  }
   return writer.finish();
 }
 
 export function decodePricingConfig(data: Uint8Array): PricingConfig {
   const reader = new BorshReader(data);
-  const pricing: PricingConfig = {
-    header: decodeHeader(reader),
-    networkId: reader.u32(),
-    usdtMint: reader.pubkey(),
-    usdtTreasuryAta: reader.pubkey(),
-    usdtFee: reader.u64(),
-    abtcMint: reader.pubkey(),
-    abtcTreasuryAta: reader.pubkey(),
-    abtcFee: reader.u64(),
-    feesEnabled: reader.bool(),
-  };
+  const header = decodeHeader(reader);
+  validatePricingHeader(header);
+  const networkId = reader.u32();
+  const usdtMint = reader.pubkey();
+  const usdtTreasuryAta = reader.pubkey();
+  const usdtFee = reader.u64();
+  const abtcMint = reader.pubkey();
+  const abtcTreasuryAta = reader.pubkey();
+  const abtcFee = reader.u64();
+  const feesEnabled = reader.bool();
+
+  if (header.stateVersion === PRICING_STATE_VERSION_V2) {
+    const pricing: PricingConfig = {
+      header,
+      networkId,
+      usdtMint,
+      usdtTreasuryAta,
+      usdtFee,
+      abtcMint,
+      abtcTreasuryAta,
+      abtcFee,
+      feesEnabled,
+      usdtFee4: reader.u64(),
+      usdtFee3: reader.u64(),
+      usdtFee2: reader.u64(),
+      usdtFee1: reader.u64(),
+      abtcFee4: reader.u64(),
+      abtcFee3: reader.u64(),
+      abtcFee2: reader.u64(),
+      abtcFee1: reader.u64(),
+      gracePeriodSecs: reader.u64(),
+    };
+    reader.finish();
+    return pricing;
+  }
+
   reader.finish();
-  return pricing;
+  return {
+    header,
+    networkId,
+    usdtMint,
+    usdtTreasuryAta,
+    usdtFee,
+    abtcMint,
+    abtcTreasuryAta,
+    abtcFee,
+    feesEnabled,
+    usdtFee4: usdtFee,
+    usdtFee3: usdtFee,
+    usdtFee2: usdtFee,
+    usdtFee1: usdtFee,
+    abtcFee4: abtcFee,
+    abtcFee3: abtcFee,
+    abtcFee2: abtcFee,
+    abtcFee1: abtcFee,
+    gracePeriodSecs: DEFAULT_GRACE_PERIOD_SECS,
+  };
 }
 
-export function initializedHeader(discriminator: Uint8Array): AccountHeader {
+export function initializedHeader(
+  discriminator: Uint8Array,
+  stateVersion: number = STATE_VERSION,
+): AccountHeader {
   return {
     discriminator: Uint8Array.from(discriminator),
     initialized: true,
-    stateVersion: STATE_VERSION,
+    stateVersion,
   };
 }
 

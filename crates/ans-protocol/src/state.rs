@@ -3,6 +3,15 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use crate::error::AnsError;
 
 pub const STATE_VERSION: u16 = 1;
+pub const PRICING_STATE_VERSION_V2: u16 = 2;
+/// Seconds in one registration year (365 days).
+pub const SECONDS_PER_YEAR: u64 = 31_536_000;
+/// Default post-expiry renewal grace period (90 days).
+pub const DEFAULT_GRACE_PERIOD_SECS: u64 = 90 * 86_400;
+/// Maximum number of years that can be purchased in a single Register or Renew tx.
+pub const MAX_REGISTRATION_YEARS: u64 = 10;
+/// Sentinel `expires_at_slot` for grandfathered permanent names.
+pub const PERMANENT_EXPIRY: u64 = u64::MAX;
 pub const REGISTRY_CONFIG_DISCRIMINATOR: [u8; 8] = *b"ANSCFG01";
 pub const NAME_ACCOUNT_DISCRIMINATOR: [u8; 8] = *b"ANSNAME1";
 pub const RECORD_ACCOUNT_DISCRIMINATOR: [u8; 8] = *b"ANSRECR1";
@@ -22,18 +31,30 @@ pub struct AccountHeader {
 
 impl AccountHeader {
     pub const fn initialized(discriminator: [u8; 8]) -> Self {
+        Self::initialized_version(discriminator, STATE_VERSION)
+    }
+
+    pub const fn initialized_version(discriminator: [u8; 8], state_version: u16) -> Self {
         Self {
             discriminator,
             initialized: true,
-            state_version: STATE_VERSION,
+            state_version,
         }
     }
 
     pub fn validate(&self, discriminator: [u8; 8]) -> Result<(), AnsError> {
+        self.validate_version(discriminator, STATE_VERSION)
+    }
+
+    pub fn validate_version(
+        &self,
+        discriminator: [u8; 8],
+        expected_version: u16,
+    ) -> Result<(), AnsError> {
         if self.discriminator != discriminator {
             return Err(AnsError::InvalidDiscriminator);
         }
-        if !self.initialized || self.state_version != STATE_VERSION {
+        if !self.initialized || self.state_version != expected_version {
             return Err(AnsError::UnsupportedAccountVersion);
         }
         Ok(())
@@ -184,25 +205,156 @@ pub struct OfferAccount {
     pub active: bool,
 }
 
-/// Flat-rate registration fee configuration for the `.arch` namespace.
-///
-/// Stored in its own PDA (`ans:pricing:v1`) so existing `RegistryConfig`
-/// accounts remain untouched across program upgrades. Setting a rail's fee to
-/// `0` disables that rail; setting `fees_enabled` to `false` makes registration
-/// free.
+/// Legacy v1 flat-rate registration fee layout (160 bytes, `state_version == 1`).
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct PricingConfig {
+pub struct PricingConfigV1 {
     pub header: AccountHeader,
     pub network_id: u32,
     pub usdt_mint: ArchAddress,
     pub usdt_treasury_ata: ArchAddress,
-    /// Flat registration fee in USDT base units (6 decimals; e.g. `5_000_000` = $5.00).
+    /// Flat registration fee in aUSD/USDT base units (6 decimals).
     pub usdt_fee: u64,
     pub abtc_mint: ArchAddress,
     pub abtc_treasury_ata: ArchAddress,
     /// Flat registration fee in aBTC base units (8 decimals / satoshis).
     pub abtc_fee: u64,
     pub fees_enabled: bool,
+}
+
+/// Length-tiered annual registration & renewal fee configuration for `.arch`.
+///
+/// Stored in the `ans:pricing:v1` PDA so `RegistryConfig` accounts remain
+/// untouched across upgrades.
+///
+/// Wire compatibility:
+/// - `state_version == 1` (160 bytes): `PricingConfigV1`; all label lengths use
+///   `usdt_fee` / `abtc_fee` and `DEFAULT_GRACE_PERIOD_SECS`.
+/// - `state_version == 2` (232 bytes): this struct; `usdt_fee` / `abtc_fee` are
+///   the 5+ char annual fees, and `*_fee_4..1` are the 4/3/2/1 char annual fees.
+///
+/// Setting all tiers of a rail to `0` disables that rail; setting `fees_enabled`
+/// to `false` makes registration and renewal free.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct PricingConfig {
+    pub header: AccountHeader,
+    pub network_id: u32,
+    pub usdt_mint: ArchAddress,
+    pub usdt_treasury_ata: ArchAddress,
+    /// Annual fee for 5+ character labels in aUSD/USDT base units (6 decimals).
+    pub usdt_fee: u64,
+    pub abtc_mint: ArchAddress,
+    pub abtc_treasury_ata: ArchAddress,
+    /// Annual fee for 5+ character labels in aBTC base units (8 decimals / satoshis).
+    pub abtc_fee: u64,
+    pub fees_enabled: bool,
+    /// Annual aUSD fee for 4-character labels.
+    pub usdt_fee_4: u64,
+    /// Annual aUSD fee for 3-character labels.
+    pub usdt_fee_3: u64,
+    /// Annual aUSD fee for 2-character labels.
+    pub usdt_fee_2: u64,
+    /// Annual aUSD fee for 1-character labels.
+    pub usdt_fee_1: u64,
+    /// Annual aBTC fee for 4-character labels.
+    pub abtc_fee_4: u64,
+    /// Annual aBTC fee for 3-character labels.
+    pub abtc_fee_3: u64,
+    /// Annual aBTC fee for 2-character labels.
+    pub abtc_fee_2: u64,
+    /// Annual aBTC fee for 1-character labels.
+    pub abtc_fee_1: u64,
+    /// Post-expiry renewal grace period in seconds (default 90 days).
+    pub grace_period_secs: u64,
+}
+
+impl PricingConfig {
+    pub fn annual_usdt_fee(&self, label_len: usize) -> u64 {
+        match label_len {
+            1 => self.usdt_fee_1,
+            2 => self.usdt_fee_2,
+            3 => self.usdt_fee_3,
+            4 => self.usdt_fee_4,
+            _ => self.usdt_fee,
+        }
+    }
+
+    pub fn annual_abtc_fee(&self, label_len: usize) -> u64 {
+        match label_len {
+            1 => self.abtc_fee_1,
+            2 => self.abtc_fee_2,
+            3 => self.abtc_fee_3,
+            4 => self.abtc_fee_4,
+            _ => self.abtc_fee,
+        }
+    }
+
+    pub fn to_v1(&self) -> PricingConfigV1 {
+        PricingConfigV1 {
+            header: AccountHeader::initialized(PRICING_CONFIG_DISCRIMINATOR),
+            network_id: self.network_id,
+            usdt_mint: self.usdt_mint,
+            usdt_treasury_ata: self.usdt_treasury_ata,
+            usdt_fee: self.usdt_fee,
+            abtc_mint: self.abtc_mint,
+            abtc_treasury_ata: self.abtc_treasury_ata,
+            abtc_fee: self.abtc_fee,
+            fees_enabled: self.fees_enabled,
+        }
+    }
+}
+
+/// Decodes either a v1 (160-byte flat) or v2 (232-byte tiered) `PricingConfig`.
+pub fn decode_pricing_config(bytes: &[u8]) -> Result<PricingConfig, AnsError> {
+    if bytes.len() < 11 {
+        return Err(AnsError::InvalidDiscriminator);
+    }
+    let header: AccountHeader =
+        decode_state(&bytes[..11]).map_err(|_| AnsError::InvalidDiscriminator)?;
+    if header.discriminator != PRICING_CONFIG_DISCRIMINATOR {
+        return Err(AnsError::InvalidDiscriminator);
+    }
+    if !header.initialized {
+        return Err(AnsError::UnsupportedAccountVersion);
+    }
+    match header.state_version {
+        STATE_VERSION => {
+            let v1: PricingConfigV1 =
+                decode_state(bytes).map_err(|_| AnsError::UnsupportedAccountVersion)?;
+            Ok(PricingConfig {
+                header: v1.header,
+                network_id: v1.network_id,
+                usdt_mint: v1.usdt_mint,
+                usdt_treasury_ata: v1.usdt_treasury_ata,
+                usdt_fee: v1.usdt_fee,
+                abtc_mint: v1.abtc_mint,
+                abtc_treasury_ata: v1.abtc_treasury_ata,
+                abtc_fee: v1.abtc_fee,
+                fees_enabled: v1.fees_enabled,
+                usdt_fee_4: v1.usdt_fee,
+                usdt_fee_3: v1.usdt_fee,
+                usdt_fee_2: v1.usdt_fee,
+                usdt_fee_1: v1.usdt_fee,
+                abtc_fee_4: v1.abtc_fee,
+                abtc_fee_3: v1.abtc_fee,
+                abtc_fee_2: v1.abtc_fee,
+                abtc_fee_1: v1.abtc_fee,
+                grace_period_secs: DEFAULT_GRACE_PERIOD_SECS,
+            })
+        }
+        PRICING_STATE_VERSION_V2 => {
+            decode_state(bytes).map_err(|_| AnsError::UnsupportedAccountVersion)
+        }
+        _ => Err(AnsError::UnsupportedAccountVersion),
+    }
+}
+
+/// Encodes `PricingConfig` in its declared header version (v1 = 160B, v2 = 232B).
+pub fn encode_pricing_config(pricing: &PricingConfig) -> Vec<u8> {
+    if pricing.header.state_version == STATE_VERSION {
+        encode_state(&pricing.to_v1())
+    } else {
+        encode_state(pricing)
+    }
 }
 
 pub fn encode_state<T: BorshSerialize>(state: &T) -> Vec<u8> {

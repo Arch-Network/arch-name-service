@@ -8,9 +8,10 @@ use ans_protocol::{
     name::{canonicalize_name, name_hash},
     resolve::{resolve_owner, resolve_primary, resolve_record, AccountAt},
     state::{
-        encode_state, AccountHeader, BitcoinNetwork, NameAccount, PricingConfig, RecordAccount,
-        RecordType, RecordValue, RegistryConfig, ReverseAccount, TokenProgramConfig,
-        NAME_ACCOUNT_DISCRIMINATOR, PRICING_CONFIG_DISCRIMINATOR, RECORD_ACCOUNT_DISCRIMINATOR,
+        encode_pricing_config, encode_state, AccountHeader, BitcoinNetwork, NameAccount,
+        PricingConfig, PricingConfigV1, RecordAccount, RecordType, RecordValue, RegistryConfig,
+        ReverseAccount, TokenProgramConfig, DEFAULT_GRACE_PERIOD_SECS, NAME_ACCOUNT_DISCRIMINATOR,
+        PRICING_CONFIG_DISCRIMINATOR, PRICING_STATE_VERSION_V2, RECORD_ACCOUNT_DISCRIMINATOR,
         REGISTRY_CONFIG_DISCRIMINATOR, REVERSE_ACCOUNT_DISCRIMINATOR,
     },
     validate::{derive_token_ata, encode_taproot_address},
@@ -56,6 +57,7 @@ struct DerivationFixtures {
 struct AccountFixtures {
     registry_config: String,
     pricing_config: String,
+    pricing_config_v2: String,
     name_account: String,
     record_account: String,
     reverse_account: String,
@@ -65,11 +67,13 @@ struct AccountFixtures {
 struct InstructionFixtures {
     initialize_registry: String,
     register: String,
+    renew: String,
     transfer: String,
     set_record_arch_owner: String,
     set_primary: String,
     clear_primary: String,
     set_pricing: String,
+    set_tiered_pricing: String,
 }
 
 #[derive(Serialize)]
@@ -119,7 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         binding_nonce: 8,
         updated_at_slot: 120,
     };
-    let pricing = PricingConfig {
+    let pricing_v1 = PricingConfigV1 {
         header: AccountHeader::initialized(PRICING_CONFIG_DISCRIMINATOR),
         network_id: config.network_id,
         usdt_mint: [0x11; 32],
@@ -129,6 +133,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         abtc_treasury_ata: [0x22; 32],
         abtc_fee: 5_000,
         fees_enabled: true,
+    };
+    let pricing_v2 = PricingConfig {
+        header: AccountHeader::initialized_version(
+            PRICING_CONFIG_DISCRIMINATOR,
+            PRICING_STATE_VERSION_V2,
+        ),
+        network_id: config.network_id,
+        usdt_mint: [0x11; 32],
+        usdt_treasury_ata: [0x12; 32],
+        usdt_fee: 3_500_000,
+        abtc_mint: [0x21; 32],
+        abtc_treasury_ata: [0x22; 32],
+        abtc_fee: 5_000,
+        fees_enabled: true,
+        usdt_fee_4: 25_000_000,
+        usdt_fee_3: 75_000_000,
+        usdt_fee_2: 250_000_000,
+        usdt_fee_1: 500_000_000,
+        abtc_fee_4: 35_000,
+        abtc_fee_3: 107_000,
+        abtc_fee_2: 357_000,
+        abtc_fee_1: 714_000,
+        grace_period_secs: DEFAULT_GRACE_PERIOD_SECS,
     };
 
     let config_at = AccountAt {
@@ -192,7 +219,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         accounts: AccountFixtures {
             registry_config: hex(&encode_state(&config)),
-            pricing_config: hex(&encode_state(&pricing)),
+            pricing_config: hex(&encode_state(&pricing_v1)),
+            pricing_config_v2: hex(&encode_pricing_config(&pricing_v2)),
             name_account: hex(&encode_state(&name)),
             record_account: hex(&encode_state(&record)),
             reverse_account: hex(&encode_state(&reverse)),
@@ -205,6 +233,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             register: hex(&to_vec(&NameInstruction::Register {
                 label: "alice".to_owned(),
                 duration_slots: 0,
+            })?),
+            renew: hex(&to_vec(&NameInstruction::Renew {
+                name_hash: hash,
+                duration_slots: 2,
             })?),
             transfer: hex(&to_vec(&NameInstruction::Transfer {
                 name_hash: hash,
@@ -225,6 +257,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 abtc_mint: [0x21; 32],
                 abtc_treasury_ata: [0x22; 32],
                 abtc_fee: 5_000,
+                fees_enabled: true,
+            })?),
+            set_tiered_pricing: hex(&to_vec(&NameInstruction::SetTieredPricing {
+                usdt_mint: [0x11; 32],
+                usdt_treasury_ata: [0x12; 32],
+                usdt_fee_5plus: 3_500_000,
+                usdt_fee_4: 25_000_000,
+                usdt_fee_3: 75_000_000,
+                usdt_fee_2: 250_000_000,
+                usdt_fee_1: 500_000_000,
+                abtc_mint: [0x21; 32],
+                abtc_treasury_ata: [0x22; 32],
+                abtc_fee_5plus: 5_000,
+                abtc_fee_4: 35_000,
+                abtc_fee_3: 107_000,
+                abtc_fee_2: 357_000,
+                abtc_fee_1: 714_000,
+                grace_period_secs: DEFAULT_GRACE_PERIOD_SECS,
                 fees_enabled: true,
             })?),
         },

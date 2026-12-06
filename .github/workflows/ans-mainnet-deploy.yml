@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: preflight
-        options: [preflight, deploy, upgrade, initialize, publish-idl, set-pricing, sync-abtc-fee, smoke]
+        options: [preflight, deploy, upgrade, initialize, publish-idl, set-pricing, set-tiered-pricing, sync-abtc-fee, smoke]
       dry_run:
         description: "Print the deployment manifest without sending transactions"
         type: boolean
@@ -60,10 +60,20 @@ on:
         required: false
         default: ""
       pricing_fees_enabled:
-        description: "Enable registration fees for operation=set-pricing"
+        description: "Enable registration fees for operation=set-pricing / set-tiered-pricing"
         type: boolean
         required: false
         default: false
+      pricing_usdt_tiers:
+        description: "Comma-separated annual aUSD tiers (5+,4,3,2,1 chars in 6-dec base units; default 3500000,25000000,75000000,250000000,500000000)"
+        type: string
+        required: false
+        default: ""
+      pricing_grace_period_secs:
+        description: "Post-expiry renewal grace period in seconds (default 7776000 = 90 days)"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -90,6 +100,8 @@ jobs:
       PRICING_ABTC_TREASURY_ATA: ${{ inputs.pricing_abtc_treasury_ata }}
       PRICING_ABTC_FEE: ${{ inputs.pricing_abtc_fee }}
       PRICING_FEES_ENABLED: ${{ inputs.pricing_fees_enabled && '1' || '0' }}
+      PRICING_USDT_TIERS: ${{ inputs.pricing_usdt_tiers }}
+      PRICING_GRACE_PERIOD_SECS: ${{ inputs.pricing_grace_period_secs }}
     steps:
       - uses: actions/checkout@v4
 
@@ -155,7 +167,7 @@ jobs:
           set -euo pipefail
           mkdir -p deployments
           case "${{ inputs.operation }}" in
-            preflight|initialize|smoke|publish-idl|set-pricing|sync-abtc-fee)
+            preflight|initialize|smoke|publish-idl|set-pricing|set-tiered-pricing|sync-abtc-fee)
               ACTION="${{ inputs.operation }}"
               ;;
             deploy|upgrade)

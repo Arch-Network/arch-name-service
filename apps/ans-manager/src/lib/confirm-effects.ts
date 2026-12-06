@@ -76,3 +76,14 @@ export function nameRegisteredTo(canonicalName: string): ConfirmEffect {
 export function nameOwnedBy(canonicalName: string, newOwner: string): ConfirmEffect {
   return () => nameOwnerEquals(canonicalName, newOwner);
 }
+
+/** Renew: the name account's expiry has moved past its previous timestamp. */
+export function nameRenewedPast(
+  canonicalName: string,
+  previousExpiresAt: bigint,
+): ConfirmEffect {
+  return async () => {
+    const account = await ansClient.fetchNameAccount(canonicalName);
+    return account != null && account.expiresAtSlot > previousExpiresAt;
+  };
+}

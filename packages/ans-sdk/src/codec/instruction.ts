@@ -46,6 +46,25 @@ export type NameInstruction =
       abtcTreasuryAta: ArchAddress;
       abtcFee: bigint;
       feesEnabled: boolean;
+    }
+  | {
+      kind: "SetTieredPricing";
+      usdtMint: ArchAddress;
+      usdtTreasuryAta: ArchAddress;
+      usdtFee5Plus: bigint;
+      usdtFee4: bigint;
+      usdtFee3: bigint;
+      usdtFee2: bigint;
+      usdtFee1: bigint;
+      abtcMint: ArchAddress;
+      abtcTreasuryAta: ArchAddress;
+      abtcFee5Plus: bigint;
+      abtcFee4: bigint;
+      abtcFee3: bigint;
+      abtcFee2: bigint;
+      abtcFee1: bigint;
+      gracePeriodSecs: bigint;
+      feesEnabled: boolean;
     };
 
 const RECORD_TYPES: RecordType[] = ["ArchOwner", "BitcoinTaproot", "TokenAta", "Text"];
@@ -151,6 +170,26 @@ export function encodeInstruction(ix: NameInstruction): Uint8Array {
         .pubkey(ix.abtcMint)
         .pubkey(ix.abtcTreasuryAta)
         .u64(ix.abtcFee)
+        .bool(ix.feesEnabled)
+        .finish();
+    case "SetTieredPricing":
+      return writer
+        .u8(17)
+        .pubkey(ix.usdtMint)
+        .pubkey(ix.usdtTreasuryAta)
+        .u64(ix.usdtFee5Plus)
+        .u64(ix.usdtFee4)
+        .u64(ix.usdtFee3)
+        .u64(ix.usdtFee2)
+        .u64(ix.usdtFee1)
+        .pubkey(ix.abtcMint)
+        .pubkey(ix.abtcTreasuryAta)
+        .u64(ix.abtcFee5Plus)
+        .u64(ix.abtcFee4)
+        .u64(ix.abtcFee3)
+        .u64(ix.abtcFee2)
+        .u64(ix.abtcFee1)
+        .u64(ix.gracePeriodSecs)
         .bool(ix.feesEnabled)
         .finish();
   }
@@ -276,6 +315,27 @@ export function decodeInstruction(data: Uint8Array): NameInstruction {
         abtcMint: reader.pubkey(),
         abtcTreasuryAta: reader.pubkey(),
         abtcFee: reader.u64(),
+        feesEnabled: reader.bool(),
+      };
+      break;
+    case 17:
+      ix = {
+        kind: "SetTieredPricing",
+        usdtMint: reader.pubkey(),
+        usdtTreasuryAta: reader.pubkey(),
+        usdtFee5Plus: reader.u64(),
+        usdtFee4: reader.u64(),
+        usdtFee3: reader.u64(),
+        usdtFee2: reader.u64(),
+        usdtFee1: reader.u64(),
+        abtcMint: reader.pubkey(),
+        abtcTreasuryAta: reader.pubkey(),
+        abtcFee5Plus: reader.u64(),
+        abtcFee4: reader.u64(),
+        abtcFee3: reader.u64(),
+        abtcFee2: reader.u64(),
+        abtcFee1: reader.u64(),
+        gracePeriodSecs: reader.u64(),
         feesEnabled: reader.bool(),
       };
       break;

@@ -7,9 +7,12 @@ import {
   TOKEN_PROGRAM_ID,
   canonicalizeName,
   deriveTokenAta,
+  isPermanentName,
   type ListingAccount,
   type OfferAccount,
+  type PricingConfig,
   type QuoteCurrency,
+  type RegistrationPaymentAsset,
 } from "@arch-network/ans-sdk";
 import { CopyValue } from "../components/CopyValue";
 import { ExplorerLink } from "../components/ExplorerLink";
@@ -47,9 +50,19 @@ import {
   managePathForName,
   registerPathForLabel,
 } from "../lib/register-handoff";
-import { nameOwnedBy } from "../lib/confirm-effects";
+import { nameOwnedBy, nameRenewedPast } from "../lib/confirm-effects";
 import { formatQuoteBaseUnits, parseQuoteAmount, quoteSymbol } from "../lib/quote-amount";
 import { fetchQuoteBalance, type QuoteBalance } from "../lib/quote-balance";
+import {
+  REGISTRATION_YEAR_OPTIONS,
+  availableRegistrationAssets,
+  formatAnnualPriceTag,
+  formatRegistrationFeeDetail,
+  formatRegistrationStatus,
+  pickDefaultRegistrationAsset,
+  registrationAssetLabel,
+  registrationFeeForAsset,
+} from "../lib/registration-pricing";
 import { walletStatusCta } from "../lib/wallet-status";
 
 type ExtraRecord = { id: string; label: string; value: string };
@@ -102,6 +115,9 @@ export function ViewNameView() {
   const tab = parseDomainProfileTab(searchParams.get("tab"));
 
   const [profile, setProfile] = useState<LoadedProfile | null>(null);
+  const [pricing, setPricing] = useState<PricingConfig | null>(null);
+  const [renewYears, setRenewYears] = useState<number>(1);
+  const [renewAsset, setRenewAsset] = useState<RegistrationPaymentAsset>("Usdt");
   const [listing, setListing] = useState<ListingAccount | null>(null);
   const [offers, setOffers] = useState<OfferAccount[]>([]);
   const [activity, setActivity] = useState<NameActivityItem[]>([]);
@@ -156,9 +172,14 @@ export function ViewNameView() {
       loadNameProfile(canonicalName, account?.archAddress ?? null),
       ansClient.fetchListing(canonicalName),
       ansClient.listOffersForName(canonicalName).catch(() => [] as OfferAccount[]),
+      ansClient.fetchPricingConfig().catch(() => null),
     ])
-      .then(([{ profile: next, error: loadError }, nextListing, nextOffers]) => {
+      .then(([{ profile: next, error: loadError }, nextListing, nextOffers, nextPricing]) => {
         if (cancelled) return;
+        setPricing(nextPricing);
+        if (nextPricing?.feesEnabled) {
+          setRenewAsset(pickDefaultRegistrationAsset(nextPricing, null));
+        }
         if (loadError || !next) {
           setProfile(null);
           setError(loadError ?? `${canonicalName} is not registered.`);
@@ -287,6 +308,33 @@ export function ViewNameView() {
     } finally {
       setBusy(null);
     }
+  }
+
+  async function onRenew() {
+    if (!canonicalName || !profile || isPermanentName(profile)) return;
+    const prevExpiry = profile.expiresAtSlot;
+    await withWalletActor(MANAGE_ACTIONS.renew, async (actor) => {
+      const livePricing = pricing ?? (await ansClient.fetchPricingConfig());
+      const renewAssets = availableRegistrationAssets(livePricing);
+      const chosenAsset: RegistrationPaymentAsset = renewAssets.includes(renewAsset)
+        ? renewAsset
+        : (renewAssets[0] ?? "Usdt");
+      const payment =
+        livePricing?.feesEnabled
+          ? { pricing: livePricing, asset: chosenAsset, years: renewYears }
+          : undefined;
+      return submitWithWindowArch(
+        async () =>
+          ansClient.buildRenew(
+            decodeArchAddress(actor),
+            canonicalName,
+            payment,
+            { years: renewYears },
+          ),
+        undefined,
+        nameRenewedPast(canonicalName, prevExpiry),
+      );
+    });
   }
 
   async function onBuy() {
@@ -433,9 +481,9 @@ export function ViewNameView() {
           </p>
           <h1 className="inspector-title mono">{canonicalName}</h1>
           <p className="open-empty-copy">
-            {activeNetwork === "testnet"
-              ? "Free on testnet and yours permanently once registered."
-              : "Available on Arch Mainnet with permanent ownership."}
+            {pricing && formatAnnualPriceTag(pricing, canonicalName)
+              ? `Available on Arch ${activeNetwork === "testnet" ? "Testnet" : "Mainnet"} starting at ${formatAnnualPriceTag(pricing, canonicalName)} with a 90-day renewal grace period.`
+              : `Available on Arch ${activeNetwork === "testnet" ? "Testnet" : "Mainnet"} for annual registration.`}
           </p>
           <Link className="btn btn-primary" to={registerPathForLabel(canonicalName)}>
             Register {canonicalName}
@@ -799,9 +847,87 @@ export function ViewNameView() {
                   <div className="hig-kv-row">
                     <span className="hig-kv-label">Registration</span>
                     <span className="hig-kv-value">
-                      <span className="hig-kv-text">Permanent</span>
+                      <span className="hig-kv-text">
+                        {formatRegistrationStatus(profile)}
+                      </span>
                     </span>
                   </div>
+                  {!isPermanentName(profile) ? (() => {
+                    const renewAssets = availableRegistrationAssets(pricing);
+                    const renewFeesEnabled = Boolean(pricing?.feesEnabled && renewAssets.length > 0);
+                    const activeRenewAsset: RegistrationPaymentAsset = renewAssets.includes(renewAsset)
+                      ? renewAsset
+                      : (renewAssets[0] ?? "Usdt");
+                    const renewFee =
+                      renewFeesEnabled && pricing
+                        ? registrationFeeForAsset(pricing, activeRenewAsset, canonicalName, renewYears)
+                        : 0n;
+                    return (
+                      <div className="hig-kv-row checkout-payment-row">
+                        <span className="hig-kv-label">Renew</span>
+                        <div className="checkout-payment-control">
+                          <div className="segmented-control" role="group" aria-label="Renewal duration">
+                            {REGISTRATION_YEAR_OPTIONS.map((opt) => (
+                              <button
+                                key={opt}
+                                type="button"
+                                className={
+                                  renewYears === opt
+                                    ? "segmented-option is-active"
+                                    : "segmented-option"
+                                }
+                                aria-pressed={renewYears === opt}
+                                onClick={() => setRenewYears(opt)}
+                              >
+                                +{opt}y
+                              </button>
+                            ))}
+                          </div>
+                          {renewFeesEnabled && renewAssets.length > 1 ? (
+                            <div className="segmented-control" role="group" aria-label="Renewal token">
+                              {renewAssets.map((asset) => (
+                                <button
+                                  key={asset}
+                                  type="button"
+                                  className={
+                                    activeRenewAsset === asset
+                                      ? "segmented-option is-active"
+                                      : "segmented-option"
+                                  }
+                                  aria-pressed={activeRenewAsset === asset}
+                                  onClick={() => setRenewAsset(asset)}
+                                >
+                                  {registrationAssetLabel(asset)}
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                          {cta ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-small"
+                              onClick={openWalletPicker}
+                            >
+                              Connect to renew
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-small"
+                              disabled={!!busy}
+                              onClick={() => void onRenew()}
+                            >
+                              {busy === MANAGE_ACTIONS.renew
+                                ? "Renewing…"
+                                : renewFeesEnabled
+                                  ? `Renew · ${formatRegistrationFeeDetail(renewFee, activeRenewAsset)}`
+                                  : `Renew (+${renewYears} ${renewYears === 1 ? "yr" : "yrs"})`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })() : null}
                   <div className="hig-kv-row">
                     <span className="hig-kv-label">Price</span>
                     <span className="hig-kv-value">

@@ -4,6 +4,7 @@ import {
   AnsError,
   TEXT_RECORD_CATALOG,
   canonicalizeName,
+  type PricingConfig,
 } from "@arch-network/ans-sdk";
 import bs58 from "bs58";
 import { ExplorerLink } from "../components/ExplorerLink";
@@ -28,6 +29,7 @@ import {
   registerPathForLabel,
   viewPathForName,
 } from "../lib/register-handoff";
+import { formatAnnualPriceTag } from "../lib/registration-pricing";
 
 type ExtraRecord = { id: string; label: string; value: string };
 
@@ -75,8 +77,28 @@ export function SearchView() {
   const [showMore, setShowMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [pricing, setPricing] = useState<PricingConfig | null>(null);
   const network = getActiveNetwork();
   const registryStatus = getActiveRegistryStatus(network);
+
+  useEffect(() => {
+    if (!registryStatus.deployed) {
+      setPricing(null);
+      return;
+    }
+    let cancelled = false;
+    ansClient
+      .fetchPricingConfig()
+      .then((loaded) => {
+        if (!cancelled) setPricing(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setPricing(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [network, registryStatus.deployed]);
   const initialCache = registryStatus.deployed ? readCachedRecentNames(network) : null;
   const [recent, setRecent] = useState<RecentName[]>(() => initialCache?.recent ?? []);
   const [totalNames, setTotalNames] = useState<number | null>(
@@ -294,7 +316,10 @@ export function SearchView() {
                   />
                   {availableName ? (
                     <span>
-                      Available · {network === "testnet" ? "Free on testnet, permanent" : "Permanent ownership"}
+                      Available ·{" "}
+                      {pricing && formatAnnualPriceTag(pricing, availableName)
+                        ? `${formatAnnualPriceTag(pricing, availableName)}`
+                        : "Annual registration"}
                     </span>
                   ) : (
                     <span>

@@ -16,6 +16,7 @@ import { ansClient, decodeArchAddress, encodeArchAddress } from "./ans";
 export type LoadedProfile = {
   ownerDisplay: string | null;
   primaryName: string | null;
+  expiresAtSlot: bigint;
   archOwnerRevision: bigint;
   taprootRevision: bigint;
   taprootDisplay: string | null;
@@ -86,6 +87,7 @@ async function loadProfileUncached(
     profile: {
       ownerDisplay: encodeArchAddress(result.nameAccount.owner),
       primaryName: result.primaryName,
+      expiresAtSlot: result.nameAccount.expiresAtSlot,
       archOwnerRevision: result.archOwner?.revision ?? 0n,
       taprootRevision: result.taproot?.revision ?? 0n,
       taprootDisplay: taprootDisplayFrom(result.taproot),

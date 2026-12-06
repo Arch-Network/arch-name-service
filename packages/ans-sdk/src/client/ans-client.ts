@@ -14,11 +14,11 @@ import {
   LISTING_ACCOUNT_DISCRIMINATOR,
   NAME_ACCOUNT_DISCRIMINATOR,
   OFFER_ACCOUNT_DISCRIMINATOR,
-  PRICING_CONFIG_DISCRIMINATOR,
   RECORD_ACCOUNT_DISCRIMINATOR,
   REGISTRY_CONFIG_DISCRIMINATOR,
   REVERSE_ACCOUNT_DISCRIMINATOR,
   validateHeader,
+  validatePricingHeader,
 } from "../codec/state.js";
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
@@ -50,12 +50,15 @@ import {
   buildListNameInstruction,
   buildMakeOfferInstruction,
   buildRegisterInstruction,
+  buildRenewInstruction,
   buildSetPricingInstruction,
+  buildSetTieredPricingInstruction,
   buildSetPrimaryInstruction,
   buildSetRecordInstruction,
   buildTransferInstruction,
 } from "../instructions/builders.js";
 import { canonicalizeName, nameHash } from "../name.js";
+import { annualTierFee } from "../pricing.js";
 import { manifestSupportsTextRecords } from "../records/catalog.js";
 import {
   resolveOwner,
@@ -152,7 +155,7 @@ export class AnsClient {
       throw new AnsError("IncorrectProgramId");
     }
     const pricing = decodePricingConfig(account.data);
-    validateHeader(pricing.header, PRICING_CONFIG_DISCRIMINATOR);
+    validatePricingHeader(pricing.header);
     return pricing;
   }
 
@@ -470,37 +473,49 @@ export class AnsClient {
     return selectRecentNames(await this.listNameAccounts(), limit);
   }
 
+  private resolveFeePayment(
+    payer: ArchAddress,
+    labelOrName: string,
+    payment?:
+      | RegistrationPaymentAccounts
+      | { pricing: PricingConfig; asset: RegistrationPaymentAsset; years?: number },
+  ): { payment?: RegistrationPaymentAccounts; durationSlots?: bigint } {
+    if (!payment) return {};
+    if ("pricing" in payment) {
+      const { pricing, asset, years } = payment;
+      const durationSlots = years !== undefined ? BigInt(years) : undefined;
+      if (!pricing.feesEnabled) return { durationSlots };
+      const fee = annualTierFee(pricing, labelOrName, asset);
+      if (fee <= 0n) {
+        throw new Error(`Registration payment in ${asset} is not enabled`);
+      }
+      const isUsdt = asset === "Usdt";
+      const mint = isUsdt ? pricing.usdtMint : pricing.abtcMint;
+      const treasuryAta = isUsdt ? pricing.usdtTreasuryAta : pricing.abtcTreasuryAta;
+      const payerAta = deriveTokenAta(
+        payer,
+        mint,
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID,
+      );
+      return { payment: { payerAta, treasuryAta, mint }, durationSlots };
+    }
+    return { payment };
+  }
+
   buildRegister(
     owner: ArchAddress,
     label: string,
     payment?:
       | RegistrationPaymentAccounts
-      | { pricing: PricingConfig; asset: RegistrationPaymentAsset },
+      | { pricing: PricingConfig; asset: RegistrationPaymentAsset; years?: number },
+    options?: { years?: number },
   ): BuiltInstruction {
-    let resolvedPayment: RegistrationPaymentAccounts | undefined;
-    if (payment) {
-      if ("pricing" in payment) {
-        const { pricing, asset } = payment;
-        if (pricing.feesEnabled) {
-          const isUsdt = asset === "Usdt";
-          const fee = isUsdt ? pricing.usdtFee : pricing.abtcFee;
-          if (fee <= 0n) {
-            throw new Error(`Registration payment in ${asset} is not enabled`);
-          }
-          const mint = isUsdt ? pricing.usdtMint : pricing.abtcMint;
-          const treasuryAta = isUsdt ? pricing.usdtTreasuryAta : pricing.abtcTreasuryAta;
-          const payerAta = deriveTokenAta(
-            owner,
-            mint,
-            TOKEN_PROGRAM_ID,
-            ASSOCIATED_TOKEN_PROGRAM_ID,
-          );
-          resolvedPayment = { payerAta, treasuryAta, mint };
-        }
-      } else {
-        resolvedPayment = payment;
-      }
-    }
+    const resolved = this.resolveFeePayment(owner, label, payment);
+    const durationSlots =
+      options?.years !== undefined
+        ? BigInt(options.years)
+        : resolved.durationSlots;
     return buildRegisterInstruction({
       programId: this.programId,
       owner,
@@ -508,7 +523,33 @@ export class AnsClient {
       pricingConfig: this.pricingConfigAddress,
       namespace: this.manifest.namespace,
       label,
-      payment: resolvedPayment,
+      durationSlots,
+      payment: resolved.payment,
+    });
+  }
+
+  buildRenew(
+    payer: ArchAddress,
+    name: string,
+    payment?:
+      | RegistrationPaymentAccounts
+      | { pricing: PricingConfig; asset: RegistrationPaymentAsset; years?: number },
+    options?: { years?: number },
+  ): BuiltInstruction {
+    const resolved = this.resolveFeePayment(payer, name, payment);
+    const durationSlots =
+      options?.years !== undefined
+        ? BigInt(options.years)
+        : (resolved.durationSlots ?? 1n);
+    return buildRenewInstruction({
+      programId: this.programId,
+      payer,
+      registryConfig: this.registryConfigAddress,
+      pricingConfig: this.pricingConfigAddress,
+      namespace: this.manifest.namespace,
+      name,
+      durationSlots,
+      payment: resolved.payment,
     });
   }
 
@@ -525,6 +566,38 @@ export class AnsClient {
     },
   ): BuiltInstruction {
     return buildSetPricingInstruction({
+      programId: this.programId,
+      authority,
+      registryConfig: this.registryConfigAddress,
+      pricingConfig: this.pricingConfigAddress,
+      networkId: this.manifest.networkId,
+      namespace: this.manifest.namespace,
+      ...params,
+    });
+  }
+
+  buildSetTieredPricing(
+    authority: ArchAddress,
+    params: {
+      usdtMint: ArchAddress;
+      usdtTreasuryAta: ArchAddress;
+      usdtFee5Plus: bigint;
+      usdtFee4: bigint;
+      usdtFee3: bigint;
+      usdtFee2: bigint;
+      usdtFee1: bigint;
+      abtcMint: ArchAddress;
+      abtcTreasuryAta: ArchAddress;
+      abtcFee5Plus: bigint;
+      abtcFee4: bigint;
+      abtcFee3: bigint;
+      abtcFee2: bigint;
+      abtcFee1: bigint;
+      gracePeriodSecs: bigint;
+      feesEnabled: boolean;
+    },
+  ): BuiltInstruction {
+    return buildSetTieredPricingInstruction({
       programId: this.programId,
       authority,
       registryConfig: this.registryConfigAddress,

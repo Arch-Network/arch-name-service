@@ -77,6 +77,54 @@ export function buildRegisterInstruction(params: {
   };
 }
 
+export function buildRenewInstruction(params: {
+  programId: ArchAddress;
+  payer: ArchAddress;
+  registryConfig: ArchAddress;
+  namespace: string;
+  name: string;
+  years?: number;
+  durationSlots?: bigint;
+  pricingConfig?: ArchAddress;
+  networkId?: number;
+  payment?: RegistrationPaymentAccounts;
+}): BuiltInstruction {
+  const hash = nameHash(params.name);
+  const nameAccount = deriveNameAddress(params.programId, params.namespace, hash);
+  const pricingConfig =
+    params.pricingConfig ??
+    (params.networkId !== undefined
+      ? derivePricingAddress(params.programId, params.networkId, params.namespace)
+      : undefined);
+  if (!pricingConfig) {
+    throw new Error("Renewals require pricingConfig or networkId");
+  }
+  const accounts = [
+    meta(params.payer, true, true),
+    meta(params.registryConfig, false, false),
+    meta(nameAccount, false, true),
+    meta(pricingConfig, false, false),
+  ];
+  if (params.payment) {
+    accounts.push(
+      meta(params.payment.payerAta, false, true),
+      meta(params.payment.treasuryAta, false, true),
+      meta(params.payment.mint, false, false),
+      meta(params.payment.tokenProgramId ?? TOKEN_PROGRAM_ID, false, false),
+    );
+  }
+  return {
+    programId: params.programId,
+    accounts,
+    data: encodeInstruction({
+      kind: "Renew",
+      nameHash: hash,
+      durationSlots:
+        params.durationSlots ?? BigInt(params.years ?? 1),
+    }),
+  };
+}
+
 export function buildSetPricingInstruction(params: {
   programId: ArchAddress;
   authority: ArchAddress;
@@ -111,6 +159,63 @@ export function buildSetPricingInstruction(params: {
       abtcMint: params.abtcMint,
       abtcTreasuryAta: params.abtcTreasuryAta,
       abtcFee: params.abtcFee,
+      feesEnabled: params.feesEnabled,
+    }),
+  };
+}
+
+export function buildSetTieredPricingInstruction(params: {
+  programId: ArchAddress;
+  authority: ArchAddress;
+  registryConfig: ArchAddress;
+  networkId: number;
+  namespace: string;
+  pricingConfig?: ArchAddress;
+  usdtMint: ArchAddress;
+  usdtTreasuryAta: ArchAddress;
+  usdtFee5Plus: bigint;
+  usdtFee4: bigint;
+  usdtFee3: bigint;
+  usdtFee2: bigint;
+  usdtFee1: bigint;
+  abtcMint: ArchAddress;
+  abtcTreasuryAta: ArchAddress;
+  abtcFee5Plus: bigint;
+  abtcFee4: bigint;
+  abtcFee3: bigint;
+  abtcFee2: bigint;
+  abtcFee1: bigint;
+  gracePeriodSecs: bigint;
+  feesEnabled: boolean;
+}): BuiltInstruction {
+  const pricingConfig =
+    params.pricingConfig ??
+    derivePricingAddress(params.programId, params.networkId, params.namespace);
+  return {
+    programId: params.programId,
+    accounts: [
+      meta(params.authority, true, true),
+      meta(params.registryConfig, false, false),
+      meta(pricingConfig, false, true),
+      meta(SYSTEM_PROGRAM_ID, false, false),
+    ],
+    data: encodeInstruction({
+      kind: "SetTieredPricing",
+      usdtMint: params.usdtMint,
+      usdtTreasuryAta: params.usdtTreasuryAta,
+      usdtFee5Plus: params.usdtFee5Plus,
+      usdtFee4: params.usdtFee4,
+      usdtFee3: params.usdtFee3,
+      usdtFee2: params.usdtFee2,
+      usdtFee1: params.usdtFee1,
+      abtcMint: params.abtcMint,
+      abtcTreasuryAta: params.abtcTreasuryAta,
+      abtcFee5Plus: params.abtcFee5Plus,
+      abtcFee4: params.abtcFee4,
+      abtcFee3: params.abtcFee3,
+      abtcFee2: params.abtcFee2,
+      abtcFee1: params.abtcFee1,
+      gracePeriodSecs: params.gracePeriodSecs,
       feesEnabled: params.feesEnabled,
     }),
   };

@@ -1,4 +1,13 @@
 export const STATE_VERSION = 1;
+export const PRICING_STATE_VERSION_V2 = 2;
+/** Seconds in one registration year (365 days). */
+export const SECONDS_PER_YEAR = 31_536_000n;
+/** Default post-expiry renewal grace period (90 days). */
+export const DEFAULT_GRACE_PERIOD_SECS = 7_776_000n;
+/** Maximum number of years purchasable in a single Register or Renew tx. */
+export const MAX_REGISTRATION_YEARS = 10;
+/** Sentinel `expiresAtSlot` for grandfathered permanent names (u64::MAX). */
+export const PERMANENT_EXPIRY = 0xffff_ffff_ffff_ffffn;
 export const REGISTRY_CONFIG_DISCRIMINATOR = new TextEncoder().encode("ANSCFG01");
 export const NAME_ACCOUNT_DISCRIMINATOR = new TextEncoder().encode("ANSNAME1");
 export const RECORD_ACCOUNT_DISCRIMINATOR = new TextEncoder().encode("ANSRECR1");

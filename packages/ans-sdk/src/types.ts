@@ -91,19 +91,42 @@ export interface OfferAccount {
 
 export type RegistrationPaymentAsset = "Usdt" | "Abtc";
 
-/** Flat-rate registration fee configuration stored in the `ans:pricing:v1` PDA. */
+export type NameLifecycle = "permanent" | "active" | "grace" | "expired";
+
+/**
+ * Length-tiered annual registration & renewal fee configuration stored in the
+ * `ans:pricing:v1` PDA (supports both v1 flat and v2 tiered on-chain layouts).
+ */
 export interface PricingConfig {
   header: AccountHeader;
   networkId: number;
   usdtMint: ArchAddress;
   usdtTreasuryAta: ArchAddress;
-  /** Flat registration fee in USDT base units (6 decimals; e.g. 5_000_000n = $5.00). */
+  /** Annual fee for 5+ character labels in aUSD/USDT base units (6 decimals). */
   usdtFee: bigint;
   abtcMint: ArchAddress;
   abtcTreasuryAta: ArchAddress;
-  /** Flat registration fee in aBTC base units (8 decimals / satoshis). */
+  /** Annual fee for 5+ character labels in aBTC base units (8 decimals / satoshis). */
   abtcFee: bigint;
   feesEnabled: boolean;
+  /** Annual aUSD fee for 4-character labels. */
+  usdtFee4: bigint;
+  /** Annual aUSD fee for 3-character labels. */
+  usdtFee3: bigint;
+  /** Annual aUSD fee for 2-character labels. */
+  usdtFee2: bigint;
+  /** Annual aUSD fee for 1-character labels. */
+  usdtFee1: bigint;
+  /** Annual aBTC fee for 4-character labels. */
+  abtcFee4: bigint;
+  /** Annual aBTC fee for 3-character labels. */
+  abtcFee3: bigint;
+  /** Annual aBTC fee for 2-character labels. */
+  abtcFee2: bigint;
+  /** Annual aBTC fee for 1-character labels. */
+  abtcFee1: bigint;
+  /** Post-expiry renewal grace period in seconds (default 90 days). */
+  gracePeriodSecs: bigint;
 }
 
 export interface RegistrationPaymentAccounts {

@@ -46,6 +46,7 @@ export {
   REGISTRY_CONFIG_DISCRIMINATOR,
   REVERSE_ACCOUNT_DISCRIMINATOR,
   validateHeader,
+  validatePricingHeader,
 } from "./codec/state.js";
 export * from "./constants.js";
 export {
@@ -72,11 +73,19 @@ export {
   buildListNameInstruction,
   buildMakeOfferInstruction,
   buildRegisterInstruction,
+  buildRenewInstruction,
   buildSetPricingInstruction,
+  buildSetTieredPricingInstruction,
   buildSetPrimaryInstruction,
   buildSetRecordInstruction,
   buildTransferInstruction,
 } from "./instructions/builders.js";
+export {
+  annualTierFee,
+  calculateRegistrationFee,
+  getNameLifecycle,
+  isPermanentName,
+} from "./pricing.js";
 export {
   canonicalizeLabel,
   canonicalizeName,
@@ -143,6 +152,7 @@ export type {
   BuiltInstruction,
   ListingAccount,
   NameAccount,
+  NameLifecycle,
   OfferAccount,
   PricingConfig,
   QuoteCurrency,

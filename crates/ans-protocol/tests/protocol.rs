@@ -276,10 +276,15 @@ fn text_records_use_key_hashed_pdas_and_validate_shape() {
 fn pricing_config_codec_and_derivation_round_trip() {
     use ans_protocol::{
         derive::{derive_config_address, derive_pricing_address},
-        state::{decode_state, encode_state, PricingConfig, PRICING_CONFIG_DISCRIMINATOR},
+        state::{
+            decode_pricing_config, encode_pricing_config, encode_state, PricingConfig,
+            PricingConfigV1, DEFAULT_GRACE_PERIOD_SECS, PRICING_CONFIG_DISCRIMINATOR,
+            PRICING_STATE_VERSION_V2,
+        },
     };
 
-    let pricing = PricingConfig {
+    // v1 flat pricing (160 bytes) promotes cleanly into equal tiers + default grace.
+    let v1 = PricingConfigV1 {
         header: AccountHeader::initialized(PRICING_CONFIG_DISCRIMINATOR),
         network_id: 1,
         usdt_mint: [10; 32],
@@ -290,10 +295,49 @@ fn pricing_config_codec_and_derivation_round_trip() {
         abtc_fee: 5_000,
         fees_enabled: true,
     };
-    let encoded = encode_state(&pricing);
-    let decoded: PricingConfig = decode_state(&encoded).unwrap();
-    assert_eq!(decoded, pricing);
-    decoded.header.validate(PRICING_CONFIG_DISCRIMINATOR).unwrap();
+    let encoded_v1 = encode_state(&v1);
+    assert_eq!(encoded_v1.len(), 160);
+    let decoded_v1 = decode_pricing_config(&encoded_v1).unwrap();
+    assert_eq!(decoded_v1.usdt_fee, 5_000_000);
+    assert_eq!(decoded_v1.usdt_fee_4, 5_000_000);
+    assert_eq!(decoded_v1.usdt_fee_1, 5_000_000);
+    assert_eq!(decoded_v1.grace_period_secs, DEFAULT_GRACE_PERIOD_SECS);
+    assert_eq!(encode_pricing_config(&decoded_v1), encoded_v1);
+
+    // v2 tiered pricing (232 bytes) round-trips all 5 tiers + grace period.
+    let v2 = PricingConfig {
+        header: AccountHeader::initialized_version(
+            PRICING_CONFIG_DISCRIMINATOR,
+            PRICING_STATE_VERSION_V2,
+        ),
+        network_id: 1,
+        usdt_mint: [10; 32],
+        usdt_treasury_ata: [11; 32],
+        usdt_fee: 3_500_000,
+        abtc_mint: [12; 32],
+        abtc_treasury_ata: [13; 32],
+        abtc_fee: 5_000,
+        fees_enabled: true,
+        usdt_fee_4: 25_000_000,
+        usdt_fee_3: 75_000_000,
+        usdt_fee_2: 250_000_000,
+        usdt_fee_1: 500_000_000,
+        abtc_fee_4: 35_000,
+        abtc_fee_3: 107_000,
+        abtc_fee_2: 357_000,
+        abtc_fee_1: 714_000,
+        grace_period_secs: DEFAULT_GRACE_PERIOD_SECS,
+    };
+    let encoded_v2 = encode_pricing_config(&v2);
+    assert_eq!(encoded_v2.len(), 232);
+    let decoded_v2 = decode_pricing_config(&encoded_v2).unwrap();
+    assert_eq!(decoded_v2, v2);
+    assert_eq!(decoded_v2.annual_usdt_fee(1), 500_000_000);
+    assert_eq!(decoded_v2.annual_usdt_fee(2), 250_000_000);
+    assert_eq!(decoded_v2.annual_usdt_fee(3), 75_000_000);
+    assert_eq!(decoded_v2.annual_usdt_fee(4), 25_000_000);
+    assert_eq!(decoded_v2.annual_usdt_fee(5), 3_500_000);
+    assert_eq!(decoded_v2.annual_usdt_fee(12), 3_500_000);
 
     let pricing_addr = derive_pricing_address(PROGRAM_ID, 1, ".arch");
     assert_ne!(pricing_addr, derive_config_address(PROGRAM_ID, 1, ".arch"));

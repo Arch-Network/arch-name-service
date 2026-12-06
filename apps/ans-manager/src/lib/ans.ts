@@ -203,6 +203,8 @@ export const ansClient = {
     getAnsClient().listOffersForName(...args),
   buildRegister: (...args: Parameters<AnsClient["buildRegister"]>) =>
     getAnsClient().buildRegister(...args),
+  buildRenew: (...args: Parameters<AnsClient["buildRenew"]>) =>
+    getAnsClient().buildRenew(...args),
   buildTransfer: (...args: Parameters<AnsClient["buildTransfer"]>) =>
     getAnsClient().buildTransfer(...args),
   buildListName: (...args: Parameters<AnsClient["buildListName"]>) =>
@@ -424,6 +426,7 @@ export const MANAGE_ACTIONS = {
   cancelOffer: "Cancelled offer",
   acceptOffer: "Accepted offer",
   register: "Register name",
+  renew: "Renewed name",
 } as const;
 
 const FAILURE_TITLES: Record<string, string> = {
@@ -439,6 +442,7 @@ const FAILURE_TITLES: Record<string, string> = {
   [MANAGE_ACTIONS.cancelOffer]: "Cancel offer failed",
   [MANAGE_ACTIONS.acceptOffer]: "Accept offer failed",
   [MANAGE_ACTIONS.register]: "Registration failed",
+  [MANAGE_ACTIONS.renew]: "Renewal failed",
 };
 
 const RETRY_LABELS: Record<string, string> = {
@@ -454,6 +458,7 @@ const RETRY_LABELS: Record<string, string> = {
   [MANAGE_ACTIONS.cancelOffer]: "Cancel offer",
   [MANAGE_ACTIONS.acceptOffer]: "Accept offer",
   [MANAGE_ACTIONS.register]: "Register",
+  [MANAGE_ACTIONS.renew]: "Renew",
 };
 
 export function mutationFailureTitle(action: string | null | undefined): string {

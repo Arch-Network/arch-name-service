@@ -12,7 +12,10 @@ use std::{
 
 use ans_protocol::{
     derive::{derive_config_address, derive_pricing_address},
-    state::{decode_state, PricingConfig, PRICING_CONFIG_DISCRIMINATOR, REGISTRY_CONFIG_DISCRIMINATOR},
+    state::{
+        decode_pricing_config, decode_state, DEFAULT_GRACE_PERIOD_SECS,
+        PRICING_CONFIG_DISCRIMINATOR, PRICING_STATE_VERSION_V2, REGISTRY_CONFIG_DISCRIMINATOR,
+    },
     BitcoinNetwork, NameInstruction, RegistryConfig,
 };
 use anyhow::{bail, Context, Result};
@@ -444,6 +447,105 @@ fn main() -> Result<()> {
                 println!("Pricing config updated and verified.");
             }
         }
+        "set-tiered-pricing" => {
+            let pricing_config = Pubkey::new_from_array(derive_pricing_address(
+                program_id.serialize(),
+                profile.network_id,
+                ARCH_NAMESPACE,
+            ));
+            let treasury_owner = parse_optional_env_pubkey("PRICING_TREASURY_OWNER")?;
+            let usdt_mint = parse_env_pubkey("PRICING_USDT_MINT")?;
+            let abtc_mint = parse_env_pubkey("PRICING_ABTC_MINT")?;
+            let usdt_treasury_ata = resolve_treasury_ata(
+                "PRICING_USDT_TREASURY_ATA",
+                treasury_owner,
+                usdt_mint,
+            )?;
+            let abtc_treasury_ata = resolve_treasury_ata(
+                "PRICING_ABTC_TREASURY_ATA",
+                treasury_owner,
+                abtc_mint,
+            )?;
+            let usdt_fees = parse_tiered_usdt_fees()?;
+            let abtc_fees = resolve_tiered_abtc_fees(&client, profile, usdt_fees)?;
+            let grace_period_secs =
+                parse_env_u64("PRICING_GRACE_PERIOD_SECS", DEFAULT_GRACE_PERIOD_SECS)?;
+            let fees_enabled = env_flag("PRICING_FEES_ENABLED");
+            let create_atas = env_flag("PRICING_CREATE_TREASURY_ATAS");
+            println!(
+                "Tiered Pricing PDA: {pricing_config} (fees_enabled={fees_enabled}, grace={}s, usdt={usdt_fees:?}, abtc={abtc_fees:?}, usdt_ata={usdt_treasury_ata}, abtc_ata={abtc_treasury_ata})",
+                grace_period_secs
+            );
+            if dry_run {
+                println!("DRY RUN: set-tiered-pricing transaction not sent.");
+            } else {
+                require_namespace_authority_payer(&deployment.namespace_authority_payer, profile)?;
+                if !program_deployed {
+                    bail!(
+                        "ANS registry program is not executable; deploy before set-tiered-pricing"
+                    );
+                }
+                if !registry_initialized {
+                    bail!("registry is not initialized; run initialize before set-tiered-pricing");
+                }
+                if create_atas {
+                    let Some(owner) = treasury_owner else {
+                        bail!("PRICING_CREATE_TREASURY_ATAS=1 requires PRICING_TREASURY_OWNER");
+                    };
+                    for (label, mint, ata) in [
+                        ("usdt", usdt_mint, usdt_treasury_ata),
+                        ("abtc", abtc_mint, abtc_treasury_ata),
+                    ] {
+                        if mint.serialize() == [0u8; 32] {
+                            continue;
+                        }
+                        if client.read_account_info(ata).is_ok() {
+                            println!("Treasury {label} ATA {ata} already exists.");
+                            continue;
+                        }
+                        let authority_keypair = namespace_authority_keypair(&authority_path)?;
+                        let ix = create_ata_idempotent_ix(namespace_authority, ata, owner, mint);
+                        let txid = send_and_confirm(
+                            &client,
+                            &config,
+                            ix,
+                            namespace_authority,
+                            vec![authority_keypair],
+                            &format!("create_{label}_treasury_ata"),
+                        )?;
+                        deployment.transactions.push(TransactionRecord {
+                            operation: format!("create_{label}_treasury_ata"),
+                            txid,
+                        });
+                        println!("Created treasury {label} ATA {ata}.");
+                    }
+                }
+                let authority_keypair = namespace_authority_keypair(&authority_path)?;
+                let txid = send_set_tiered_pricing(
+                    &client,
+                    &config,
+                    program_id,
+                    namespace_authority,
+                    authority_keypair,
+                    registry_config,
+                    pricing_config,
+                    usdt_mint,
+                    usdt_treasury_ata,
+                    usdt_fees,
+                    abtc_mint,
+                    abtc_treasury_ata,
+                    abtc_fees,
+                    grace_period_secs,
+                    fees_enabled,
+                )?;
+                deployment.transactions.push(TransactionRecord {
+                    operation: "set_tiered_pricing".to_owned(),
+                    txid,
+                });
+                fs::write(&output_path, serde_json::to_vec_pretty(&deployment)?)?;
+                println!("Tiered pricing config (v2) updated and verified.");
+            }
+        }
         "sync-abtc-fee" => {
             if !profile.mainnet_enabled {
                 bail!("sync-abtc-fee reads Arch Prime mainnet on-chain oracles; run with NETWORK=mainnet");
@@ -462,8 +564,8 @@ fn main() -> Result<()> {
             if account.owner != program_id {
                 bail!("pricing config {pricing_config} is not owned by program {program_id}");
             }
-            let current = decode_state::<PricingConfig>(&account.data)
-                .context("decode existing PricingConfig")?;
+            let current = decode_pricing_config(&account.data)
+                .map_err(|err| anyhow::anyhow!("decode existing PricingConfig: {err}"))?;
             if !current.fees_enabled || current.usdt_fee == 0 {
                 println!(
                     "Pricing fees are disabled or usdt_fee=0 (fees_enabled={}, usdt_fee={}); skipping aBTC fee sync.",
@@ -476,57 +578,133 @@ fn main() -> Result<()> {
                 .context("system clock before UNIX_EPOCH")?
                 .as_secs() as i64;
             let quote = oracle::fetch_mainnet_btc_usd(&client, now_unix)?;
-            let target_abtc_fee = oracle::compute_abtc_fee_sats(current.usdt_fee, quote.price_usd)?;
             let min_drift_bps = parse_env_u64("ABTC_SYNC_MIN_DRIFT_BPS", 500)?;
             let force = env_flag("FORCE_SYNC");
-            let (exceeds_drift, drift_bps) =
-                oracle::check_drift_bps(current.abtc_fee, target_abtc_fee, min_drift_bps);
-            println!(
-                "Oracle ({}) BTC/USD=${:.2} (age {}s) | current_abtc_fee={} sats -> target={} sats (drift={} bps, min={} bps, force={})",
-                quote.source,
-                quote.price_usd,
-                now_unix.saturating_sub(quote.publish_time),
-                current.abtc_fee,
-                target_abtc_fee,
-                drift_bps,
-                min_drift_bps,
-                force
-            );
-            if !force && !exceeds_drift {
-                println!("Drift below threshold; no on-chain update needed.");
-                return Ok(());
-            }
-            if target_abtc_fee == current.abtc_fee {
-                println!("Target aBTC fee already matches on-chain value; skipping.");
-                return Ok(());
-            }
-            if dry_run {
-                println!("DRY RUN: would update abtc_fee to {target_abtc_fee} sats.");
-            } else {
-                require_namespace_authority_payer(&deployment.namespace_authority_payer, profile)?;
-                let authority_keypair = namespace_authority_keypair(&authority_path)?;
-                let txid = send_set_pricing(
-                    &client,
-                    &config,
-                    program_id,
-                    namespace_authority,
-                    authority_keypair,
-                    registry_config,
-                    pricing_config,
-                    Pubkey::new_from_array(current.usdt_mint),
-                    Pubkey::new_from_array(current.usdt_treasury_ata),
+
+            if current.header.state_version == PRICING_STATE_VERSION_V2 {
+                let usdt_fees = [
                     current.usdt_fee,
-                    Pubkey::new_from_array(current.abtc_mint),
-                    Pubkey::new_from_array(current.abtc_treasury_ata),
+                    current.usdt_fee_4,
+                    current.usdt_fee_3,
+                    current.usdt_fee_2,
+                    current.usdt_fee_1,
+                ];
+                let current_abtc = [
+                    current.abtc_fee,
+                    current.abtc_fee_4,
+                    current.abtc_fee_3,
+                    current.abtc_fee_2,
+                    current.abtc_fee_1,
+                ];
+                let target_abtc = [
+                    oracle::compute_abtc_fee_sats(usdt_fees[0], quote.price_usd)?,
+                    oracle::compute_abtc_fee_sats(usdt_fees[1], quote.price_usd)?,
+                    oracle::compute_abtc_fee_sats(usdt_fees[2], quote.price_usd)?,
+                    oracle::compute_abtc_fee_sats(usdt_fees[3], quote.price_usd)?,
+                    oracle::compute_abtc_fee_sats(usdt_fees[4], quote.price_usd)?,
+                ];
+                let mut max_drift_bps = 0u64;
+                let mut exceeds_drift = false;
+                for (cur, tgt) in current_abtc.iter().zip(target_abtc.iter()) {
+                    let (exceeds, bps) = oracle::check_drift_bps(*cur, *tgt, min_drift_bps);
+                    max_drift_bps = max_drift_bps.max(bps);
+                    exceeds_drift |= exceeds;
+                }
+                println!(
+                    "Oracle ({}) BTC/USD=${:.2} (age {}s) | current_abtc={current_abtc:?} -> target={target_abtc:?} (max_drift={max_drift_bps} bps, min={min_drift_bps} bps, force={force})",
+                    quote.source,
+                    quote.price_usd,
+                    now_unix.saturating_sub(quote.publish_time),
+                );
+                if !force && !exceeds_drift {
+                    println!("Drift below threshold; no on-chain update needed.");
+                    return Ok(());
+                }
+                if target_abtc == current_abtc {
+                    println!("Target tiered aBTC fees already match on-chain values; skipping.");
+                    return Ok(());
+                }
+                if dry_run {
+                    println!("DRY RUN: would update tiered abtc_fees to {target_abtc:?}.");
+                } else {
+                    require_namespace_authority_payer(&deployment.namespace_authority_payer, profile)?;
+                    let authority_keypair = namespace_authority_keypair(&authority_path)?;
+                    let txid = send_set_tiered_pricing(
+                        &client,
+                        &config,
+                        program_id,
+                        namespace_authority,
+                        authority_keypair,
+                        registry_config,
+                        pricing_config,
+                        Pubkey::new_from_array(current.usdt_mint),
+                        Pubkey::new_from_array(current.usdt_treasury_ata),
+                        usdt_fees,
+                        Pubkey::new_from_array(current.abtc_mint),
+                        Pubkey::new_from_array(current.abtc_treasury_ata),
+                        target_abtc,
+                        current.grace_period_secs,
+                        current.fees_enabled,
+                    )?;
+                    deployment.transactions.push(TransactionRecord {
+                        operation: "sync_abtc_fee".to_owned(),
+                        txid,
+                    });
+                    fs::write(&output_path, serde_json::to_vec_pretty(&deployment)?)?;
+                    println!("Synced tiered abtc_fees to {target_abtc:?} and verified.");
+                }
+            } else {
+                let target_abtc_fee =
+                    oracle::compute_abtc_fee_sats(current.usdt_fee, quote.price_usd)?;
+                let (exceeds_drift, drift_bps) =
+                    oracle::check_drift_bps(current.abtc_fee, target_abtc_fee, min_drift_bps);
+                println!(
+                    "Oracle ({}) BTC/USD=${:.2} (age {}s) | current_abtc_fee={} sats -> target={} sats (drift={} bps, min={} bps, force={})",
+                    quote.source,
+                    quote.price_usd,
+                    now_unix.saturating_sub(quote.publish_time),
+                    current.abtc_fee,
                     target_abtc_fee,
-                    current.fees_enabled,
-                )?;
-                deployment.transactions.push(TransactionRecord {
-                    operation: "sync_abtc_fee".to_owned(),
-                    txid,
-                });
-                fs::write(&output_path, serde_json::to_vec_pretty(&deployment)?)?;
-                println!("Synced abtc_fee to {target_abtc_fee} sats and verified.");
+                    drift_bps,
+                    min_drift_bps,
+                    force
+                );
+                if !force && !exceeds_drift {
+                    println!("Drift below threshold; no on-chain update needed.");
+                    return Ok(());
+                }
+                if target_abtc_fee == current.abtc_fee {
+                    println!("Target aBTC fee already matches on-chain value; skipping.");
+                    return Ok(());
+                }
+                if dry_run {
+                    println!("DRY RUN: would update abtc_fee to {target_abtc_fee} sats.");
+                } else {
+                    require_namespace_authority_payer(&deployment.namespace_authority_payer, profile)?;
+                    let authority_keypair = namespace_authority_keypair(&authority_path)?;
+                    let txid = send_set_pricing(
+                        &client,
+                        &config,
+                        program_id,
+                        namespace_authority,
+                        authority_keypair,
+                        registry_config,
+                        pricing_config,
+                        Pubkey::new_from_array(current.usdt_mint),
+                        Pubkey::new_from_array(current.usdt_treasury_ata),
+                        current.usdt_fee,
+                        Pubkey::new_from_array(current.abtc_mint),
+                        Pubkey::new_from_array(current.abtc_treasury_ata),
+                        target_abtc_fee,
+                        current.fees_enabled,
+                    )?;
+                    deployment.transactions.push(TransactionRecord {
+                        operation: "sync_abtc_fee".to_owned(),
+                        txid,
+                    });
+                    fs::write(&output_path, serde_json::to_vec_pretty(&deployment)?)?;
+                    println!("Synced abtc_fee to {target_abtc_fee} sats and verified.");
+                }
             }
         }
         _ => unreachable!("parse_args validates action"),
@@ -541,9 +719,9 @@ fn parse_args() -> Result<(String, bool)> {
         match arg.as_str() {
             "--dry-run" => dry_run = true,
             "preflight" | "fund" | "deploy" | "initialize" | "smoke" | "publish-idl"
-            | "set-pricing" | "sync-abtc-fee" => action = arg,
+            | "set-pricing" | "set-tiered-pricing" | "sync-abtc-fee" => action = arg,
             _ => bail!(
-                "usage: ans-deploy [preflight|fund|deploy|initialize|smoke|publish-idl|set-pricing|sync-abtc-fee] [--dry-run]"
+                "usage: ans-deploy [preflight|fund|deploy|initialize|smoke|publish-idl|set-pricing|set-tiered-pricing|sync-abtc-fee] [--dry-run]"
             ),
         }
     }
@@ -816,6 +994,170 @@ fn resolve_abtc_fee(
     Ok(0)
 }
 
+fn parse_tiered_usdt_fees() -> Result<[u64; 5]> {
+    if let Ok(raw) = env::var("PRICING_USDT_TIERS") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let parts: Vec<u64> = trimmed
+                .split(',')
+                .map(|part| {
+                    part.trim()
+                        .parse::<u64>()
+                        .with_context(|| format!("invalid integer in PRICING_USDT_TIERS: {part}"))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            if parts.len() != 5 {
+                bail!("PRICING_USDT_TIERS must have exactly 5 comma-separated u64 values (5+,4,3,2,1)");
+            }
+            return Ok([parts[0], parts[1], parts[2], parts[3], parts[4]]);
+        }
+    }
+    Ok([
+        parse_env_u64("PRICING_USDT_FEE_5PLUS", 3_500_000)?,
+        parse_env_u64("PRICING_USDT_FEE_4", 25_000_000)?,
+        parse_env_u64("PRICING_USDT_FEE_3", 75_000_000)?,
+        parse_env_u64("PRICING_USDT_FEE_2", 250_000_000)?,
+        parse_env_u64("PRICING_USDT_FEE_1", 500_000_000)?,
+    ])
+}
+
+fn resolve_tiered_abtc_fees(
+    client: &ArchRpcClient,
+    profile: &NetworkProfile,
+    usdt_fees: [u64; 5],
+) -> Result<[u64; 5]> {
+    if let Ok(raw) = env::var("PRICING_ABTC_FEE") {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("auto") {
+            if !profile.mainnet_enabled {
+                bail!("PRICING_ABTC_FEE=auto reads Arch Prime mainnet oracles; pass explicit sats on testnet");
+            }
+            let now_unix = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .context("system clock before UNIX_EPOCH")?
+                .as_secs() as i64;
+            let quote = oracle::fetch_mainnet_btc_usd(client, now_unix)?;
+            let sats = [
+                oracle::compute_abtc_fee_sats(usdt_fees[0], quote.price_usd)?,
+                oracle::compute_abtc_fee_sats(usdt_fees[1], quote.price_usd)?,
+                oracle::compute_abtc_fee_sats(usdt_fees[2], quote.price_usd)?,
+                oracle::compute_abtc_fee_sats(usdt_fees[3], quote.price_usd)?,
+                oracle::compute_abtc_fee_sats(usdt_fees[4], quote.price_usd)?,
+            ];
+            println!(
+                "Resolved tiered PRICING_ABTC_FEE=auto from {} (BTC/USD=${:.2}) -> {:?} sats",
+                quote.source, quote.price_usd, sats
+            );
+            return Ok(sats);
+        }
+        if !trimmed.is_empty() {
+            let base_5plus = trimmed
+                .parse::<u64>()
+                .context("PRICING_ABTC_FEE must be an unsigned integer or 'auto'")?;
+            if base_5plus == 0 {
+                return Ok([0; 5]);
+            }
+            // Scale higher tiers proportionally to USD ratios unless overridden explicitly.
+            let usd_base = usdt_fees[0].max(1) as u128;
+            let scale = |usd: u64| -> u64 {
+                ((base_5plus as u128 * usd as u128 + usd_base / 2) / usd_base).max(1) as u64
+            };
+            return Ok([
+                parse_env_u64("PRICING_ABTC_FEE_5PLUS", base_5plus)?,
+                parse_env_u64("PRICING_ABTC_FEE_4", scale(usdt_fees[1]))?,
+                parse_env_u64("PRICING_ABTC_FEE_3", scale(usdt_fees[2]))?,
+                parse_env_u64("PRICING_ABTC_FEE_2", scale(usdt_fees[3]))?,
+                parse_env_u64("PRICING_ABTC_FEE_1", scale(usdt_fees[4]))?,
+            ]);
+        }
+    }
+    Ok([
+        parse_env_u64("PRICING_ABTC_FEE_5PLUS", 0)?,
+        parse_env_u64("PRICING_ABTC_FEE_4", 0)?,
+        parse_env_u64("PRICING_ABTC_FEE_3", 0)?,
+        parse_env_u64("PRICING_ABTC_FEE_2", 0)?,
+        parse_env_u64("PRICING_ABTC_FEE_1", 0)?,
+    ])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_set_tiered_pricing(
+    client: &ArchRpcClient,
+    config: &Config,
+    program_id: Pubkey,
+    namespace_authority: Pubkey,
+    authority_keypair: arch_program::bitcoin::key::Keypair,
+    registry_config: Pubkey,
+    pricing_config: Pubkey,
+    usdt_mint: Pubkey,
+    usdt_treasury_ata: Pubkey,
+    usdt_fees: [u64; 5],
+    abtc_mint: Pubkey,
+    abtc_treasury_ata: Pubkey,
+    abtc_fees: [u64; 5],
+    grace_period_secs: u64,
+    fees_enabled: bool,
+) -> Result<String> {
+    let instruction = Instruction {
+        program_id,
+        accounts: vec![
+            AccountMeta::new(namespace_authority, true),
+            AccountMeta::new_readonly(registry_config, false),
+            AccountMeta::new(pricing_config, false),
+            AccountMeta::new_readonly(Pubkey::system_program(), false),
+        ],
+        data: to_vec(&NameInstruction::SetTieredPricing {
+            usdt_mint: usdt_mint.serialize(),
+            usdt_treasury_ata: usdt_treasury_ata.serialize(),
+            usdt_fee_5plus: usdt_fees[0],
+            usdt_fee_4: usdt_fees[1],
+            usdt_fee_3: usdt_fees[2],
+            usdt_fee_2: usdt_fees[3],
+            usdt_fee_1: usdt_fees[4],
+            abtc_mint: abtc_mint.serialize(),
+            abtc_treasury_ata: abtc_treasury_ata.serialize(),
+            abtc_fee_5plus: abtc_fees[0],
+            abtc_fee_4: abtc_fees[1],
+            abtc_fee_3: abtc_fees[2],
+            abtc_fee_2: abtc_fees[3],
+            abtc_fee_1: abtc_fees[4],
+            grace_period_secs,
+            fees_enabled,
+        })?,
+    };
+    let txid = send_and_confirm(
+        client,
+        config,
+        instruction,
+        namespace_authority,
+        vec![authority_keypair],
+        "set_tiered_pricing",
+    )?;
+    let stored = client
+        .read_account_info(pricing_config)
+        .context("read pricing config after set_tiered_pricing")?;
+    let decoded = decode_pricing_config(&stored.data)
+        .map_err(|err| anyhow::anyhow!("decode pricing config after set_tiered_pricing: {err}"))?;
+    if decoded.header.discriminator != PRICING_CONFIG_DISCRIMINATOR
+        || decoded.header.state_version != PRICING_STATE_VERSION_V2
+        || decoded.fees_enabled != fees_enabled
+        || decoded.usdt_fee != usdt_fees[0]
+        || decoded.usdt_fee_4 != usdt_fees[1]
+        || decoded.usdt_fee_3 != usdt_fees[2]
+        || decoded.usdt_fee_2 != usdt_fees[3]
+        || decoded.usdt_fee_1 != usdt_fees[4]
+        || decoded.abtc_fee != abtc_fees[0]
+        || decoded.abtc_fee_4 != abtc_fees[1]
+        || decoded.abtc_fee_3 != abtc_fees[2]
+        || decoded.abtc_fee_2 != abtc_fees[3]
+        || decoded.abtc_fee_1 != abtc_fees[4]
+        || decoded.grace_period_secs != grace_period_secs
+    {
+        bail!("tiered pricing config verification failed after set_tiered_pricing");
+    }
+    Ok(txid)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn send_set_pricing(
     client: &ArchRpcClient,
@@ -862,8 +1204,8 @@ fn send_set_pricing(
     let stored = client
         .read_account_info(pricing_config)
         .context("read pricing config after set_pricing")?;
-    let decoded = decode_state::<PricingConfig>(&stored.data)
-        .context("decode pricing config after set_pricing")?;
+    let decoded = decode_pricing_config(&stored.data)
+        .map_err(|err| anyhow::anyhow!("decode pricing config after set_pricing: {err}"))?;
     if decoded.header.discriminator != PRICING_CONFIG_DISCRIMINATOR
         || decoded.fees_enabled != fees_enabled
         || decoded.usdt_fee != usdt_fee
@@ -872,6 +1214,32 @@ fn send_set_pricing(
         bail!("pricing config verification failed after set_pricing");
     }
     Ok(txid)
+}
+
+fn decode_base58_32(input: &str) -> Option<[u8; 32]> {
+    const ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let mut bytes = vec![0u8];
+    for ch in input.bytes() {
+        let digit = ALPHABET.iter().position(|&b| b == ch)? as u32;
+        let mut carry = digit;
+        for b in bytes.iter_mut().rev() {
+            carry += (*b as u32) * 58;
+            *b = (carry & 0xff) as u8;
+            carry >>= 8;
+        }
+        while carry > 0 {
+            bytes.insert(0, (carry & 0xff) as u8);
+            carry >>= 8;
+        }
+    }
+    let leading_zeros = input.bytes().take_while(|&b| b == b'1').count();
+    let trimmed = bytes.into_iter().skip_while(|&b| b == 0).collect::<Vec<_>>();
+    if leading_zeros + trimmed.len() != 32 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    out[leading_zeros..].copy_from_slice(&trimmed);
+    Some(out)
 }
 
 fn parse_optional_env_pubkey(name: &str) -> Result<Option<Pubkey>> {
@@ -886,6 +1254,9 @@ fn parse_optional_env_pubkey(name: &str) -> Result<Option<Pubkey>> {
                 .with_context(|| format!("decode hex byte {i} of {name}"))?;
         }
         return Ok(Some(Pubkey::new_from_array(out)));
+    }
+    if let Some(decoded) = decode_base58_32(&raw) {
+        return Ok(Some(Pubkey::new_from_array(decoded)));
     }
     raw.parse::<Pubkey>()
         .map(Some)

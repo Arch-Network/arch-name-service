@@ -2,8 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_GRACE_PERIOD_SECS,
   initializedHeader,
   PRICING_CONFIG_DISCRIMINATOR,
+  PRICING_STATE_VERSION_V2,
   type PricingConfig,
 } from "@arch-network/ans-sdk";
 
@@ -65,15 +67,24 @@ import { RegisterView } from "./RegisterView";
 
 function makePricing(overrides: Partial<PricingConfig> = {}): PricingConfig {
   return {
-    header: initializedHeader(PRICING_CONFIG_DISCRIMINATOR),
+    header: initializedHeader(PRICING_CONFIG_DISCRIMINATOR, PRICING_STATE_VERSION_V2),
     networkId: 1,
     usdtMint: new Uint8Array(32).fill(0x11),
     usdtTreasuryAta: new Uint8Array(32).fill(0x12),
-    usdtFee: 5_000_000n,
+    usdtFee: 3_500_000n,
     abtcMint: new Uint8Array(32).fill(0x21),
     abtcTreasuryAta: new Uint8Array(32).fill(0x22),
     abtcFee: 5_000n,
     feesEnabled: true,
+    usdtFee4: 25_000_000n,
+    usdtFee3: 75_000_000n,
+    usdtFee2: 250_000_000n,
+    usdtFee1: 500_000_000n,
+    abtcFee4: 35_000n,
+    abtcFee3: 107_000n,
+    abtcFee2: 357_000n,
+    abtcFee1: 714_000n,
+    gracePeriodSecs: DEFAULT_GRACE_PERIOD_SECS,
     ...overrides,
   };
 }
@@ -119,7 +130,7 @@ describe("RegisterView pricing & funding guide", () => {
     // Switching to unfunded aUSD opens the guide and offers a 1-click switch back to aBTC.
     fireEvent.click(screen.getByRole("button", { name: "aUSD" }));
     await waitFor(() => {
-      expect(screen.getAllByText("$5.00 aUSD").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText("$3.50 aUSD").length).toBeGreaterThanOrEqual(1);
     });
     expect(
       (screen.getByRole("button", { name: "Insufficient aUSD balance" }) as HTMLButtonElement)
@@ -167,5 +178,21 @@ describe("RegisterView pricing & funding guide", () => {
     expect(
       (screen.getByRole("button", { name: "Register alice.arch" }) as HTMLButtonElement).disabled,
     ).toBe(false);
+  });
+
+  it("updates tiered price dynamically for 3-char, 4-char, and multi-year selections", async () => {
+    fetchPricingConfigMock.mockResolvedValue(makePricing());
+    fetchBalancesMock.mockResolvedValue({ usdt: 500_000_000n, abtc: 0n });
+
+    renderRegister("arch");
+
+    await waitFor(() => {
+      expect(screen.getAllByText("$25.00 aUSD").length).toBeGreaterThanOrEqual(1);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "3 yrs" }));
+    await waitFor(() => {
+      expect(screen.getAllByText("$75.00 aUSD").length).toBeGreaterThanOrEqual(1);
+    });
   });
 });

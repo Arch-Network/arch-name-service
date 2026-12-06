@@ -13,6 +13,12 @@ export const ARCH_PRIME_URL = "https://app.arch.network";
 type FundingGuideProps = {
   pricing: PricingConfig;
   selectedAsset: RegistrationPaymentAsset;
+  /** Label or full `.arch` name whose length tier is being paid for. */
+  label?: string | null;
+  /** Number of registration/renewal years (default 1). */
+  years?: number;
+  /** Verb displayed in copy ("register" | "renew"). */
+  actionVerb?: "register" | "renew";
   /** True when the connected account does not have enough of `selectedAsset`. */
   insufficient: boolean;
   /** If another enabled rail *does* have enough balance, offer a 1-click switch. */
@@ -24,13 +30,16 @@ type FundingGuideProps = {
 };
 
 /**
- * Inline guide explaining how to obtain USDT or aBTC on Arch to pay for a
- * `.arch` registration. Auto-expands when the connected wallet is short on the
- * selected payment token, and stays collapsed otherwise.
+ * Inline guide explaining how to obtain aUSD or aBTC on Arch to pay for a
+ * `.arch` registration or renewal. Auto-expands when the connected wallet is
+ * short on the selected payment token, and stays collapsed otherwise.
  */
 export function FundingGuide({
   pricing,
   selectedAsset,
+  label = null,
+  years = 1,
+  actionVerb = "register",
   insufficient,
   alternateFundedAsset = null,
   onSelectAsset,
@@ -46,16 +55,18 @@ export function FundingGuide({
 
   const usdtEnabled = pricing.usdtFee > 0n;
   const abtcEnabled = pricing.abtcFee > 0n;
-  const selectedFee = registrationFeeForAsset(pricing, selectedAsset);
+  const selectedFee = registrationFeeForAsset(pricing, selectedAsset, label, years);
+  const usdtTotal = registrationFeeForAsset(pricing, "Usdt", label, years);
+  const abtcTotal = registrationFeeForAsset(pricing, "Abtc", label, years);
   const selectedLabel = registrationAssetLabel(selectedAsset);
 
   const acceptedSummary =
     usdtEnabled && abtcEnabled
-      ? `${formatRegistrationFeeDetail(pricing.usdtFee, "Usdt")} or ${formatRegistrationFeeDetail(pricing.abtcFee, "Abtc")}`
+      ? `${formatRegistrationFeeDetail(usdtTotal, "Usdt")} or ${formatRegistrationFeeDetail(abtcTotal, "Abtc")}`
       : formatRegistrationFeeDetail(selectedFee, selectedAsset);
 
   const toggleLabel = insufficient
-    ? `Need ${selectedLabel} to register`
+    ? `Need ${selectedLabel} to ${actionVerb}`
     : usdtEnabled && abtcEnabled
       ? "Need aUSD or aBTC? How to get them"
       : `Need ${selectedLabel}? How to get it`;
@@ -82,7 +93,7 @@ export function FundingGuide({
               <strong className="mono">
                 {formatRegistrationFeeDetail(selectedFee, selectedAsset)}
               </strong>{" "}
-              on Arch to register.
+              on Arch to {actionVerb}.
               {alternateFundedAsset && onSelectAsset ? (
                 <>
                   {" "}
@@ -101,7 +112,8 @@ export function FundingGuide({
             </p>
           ) : (
             <p className="funding-guide-lead">
-              Permanent <span className="mono">.arch</span> registrations cost{" "}
+              {years} {years === 1 ? "year" : "years"} of{" "}
+              <span className="mono">.arch</span> {actionVerb === "renew" ? "renewal" : "registration"} costs{" "}
               <strong className="mono">{acceptedSummary}</strong> on Arch.
             </p>
           )}

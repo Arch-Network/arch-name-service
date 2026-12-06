@@ -92,4 +92,25 @@ pub enum NameInstruction {
         abtc_fee: u64,
         fees_enabled: bool,
     },
+    /// Configures length-tiered annual registration & renewal fees (v2) in
+    /// aUSD (USDT slot) and/or aBTC, plus the post-expiry renewal grace period.
+    /// Authorized by `RegistryConfig::namespace_authority`.
+    SetTieredPricing {
+        usdt_mint: ArchAddress,
+        usdt_treasury_ata: ArchAddress,
+        usdt_fee_5plus: u64,
+        usdt_fee_4: u64,
+        usdt_fee_3: u64,
+        usdt_fee_2: u64,
+        usdt_fee_1: u64,
+        abtc_mint: ArchAddress,
+        abtc_treasury_ata: ArchAddress,
+        abtc_fee_5plus: u64,
+        abtc_fee_4: u64,
+        abtc_fee_3: u64,
+        abtc_fee_2: u64,
+        abtc_fee_1: u64,
+        grace_period_secs: u64,
+        fees_enabled: bool,
+    },
 }

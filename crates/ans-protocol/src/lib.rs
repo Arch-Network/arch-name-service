@@ -16,6 +16,8 @@ pub use error::AnsError;
 pub use instruction::NameInstruction;
 pub use resolve::{resolve_owner, resolve_primary, resolve_record, AccountAt};
 pub use state::{
-    ArchAddress, BitcoinNetwork, ListingAccount, NameAccount, OfferAccount, PricingConfig,
-    QuoteCurrency, RecordAccount, RecordType, RecordValue, RegistryConfig, ReverseAccount,
+    decode_pricing_config, encode_pricing_config, ArchAddress, BitcoinNetwork, ListingAccount,
+    NameAccount, OfferAccount, PricingConfig, PricingConfigV1, QuoteCurrency, RecordAccount,
+    RecordType, RecordValue, RegistryConfig, ReverseAccount, DEFAULT_GRACE_PERIOD_SECS,
+    MAX_REGISTRATION_YEARS, PERMANENT_EXPIRY, PRICING_STATE_VERSION_V2, SECONDS_PER_YEAR,
 };

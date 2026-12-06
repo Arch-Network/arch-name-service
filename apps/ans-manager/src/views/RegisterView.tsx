@@ -33,6 +33,8 @@ import {
 import { shortArchAddress } from "../lib/arch-identity";
 import { nameRegisteredTo } from "../lib/confirm-effects";
 import {
+  REGISTRATION_YEAR_OPTIONS,
+  annualRegistrationFeeForAsset,
   availableRegistrationAssets,
   fetchRegistrationTokenBalances,
   formatRegistrationFee,
@@ -90,6 +92,7 @@ export function RegisterView() {
   const [network, setNetwork] = useState<AnsNetwork>(() => getActiveNetwork());
   const [pricing, setPricing] = useState<PricingConfig | null>(null);
   const [pricingLoading, setPricingLoading] = useState(true);
+  const [years, setYears] = useState<number>(1);
   const [selectedAsset, setSelectedAsset] = useState<RegistrationPaymentAsset>("Usdt");
   const userPickedAssetRef = useRef(false);
   const [balances, setBalances] = useState<RegistrationTokenBalances | null>(null);
@@ -138,14 +141,14 @@ export function RegisterView() {
       const fetched = await fetchRegistrationTokenBalances(account.archAddress, pricing);
       setBalances(fetched);
       if (!userPickedAssetRef.current) {
-        setSelectedAsset(pickDefaultRegistrationAsset(pricing, fetched));
+        setSelectedAsset(pickDefaultRegistrationAsset(pricing, fetched, label, years));
       }
     } catch {
       setBalances(null);
     } finally {
       setBalancesLoading(false);
     }
-  }, [account?.archAddress, pricing]);
+  }, [account?.archAddress, label, pricing, years]);
 
   useEffect(() => {
     void loadBalances();
@@ -184,13 +187,20 @@ export function RegisterView() {
   }, [label]);
 
   const fullName = previewCanonical(label);
+  const trimmedLabel = label.trim().toLowerCase();
   const paymentAssets = availableRegistrationAssets(pricing);
   const feesEnabled = Boolean(pricing?.feesEnabled && paymentAssets.length > 0);
   const effectiveAsset: RegistrationPaymentAsset = paymentAssets.includes(selectedAsset)
     ? selectedAsset
     : (paymentAssets[0] ?? "Usdt");
+  const annualFee =
+    feesEnabled && pricing
+      ? annualRegistrationFeeForAsset(pricing, effectiveAsset, trimmedLabel)
+      : 0n;
   const activeFee =
-    feesEnabled && pricing ? registrationFeeForAsset(pricing, effectiveAsset) : 0n;
+    feesEnabled && pricing
+      ? registrationFeeForAsset(pricing, effectiveAsset, trimmedLabel, years)
+      : 0n;
   const activeBalance = balances ? registrationBalanceForAsset(balances, effectiveAsset) : null;
   const insufficientBalance =
     feesEnabled &&
@@ -198,13 +208,13 @@ export function RegisterView() {
     pricing !== null &&
     balances !== null &&
     !balancesLoading &&
-    !hasSufficientRegistrationBalance(pricing, effectiveAsset, balances);
+    !hasSufficientRegistrationBalance(pricing, effectiveAsset, balances, trimmedLabel, years);
   const alternateFundedAsset: RegistrationPaymentAsset | null =
     insufficientBalance && pricing && balances
       ? (paymentAssets.find(
           (asset) =>
             asset !== effectiveAsset &&
-            hasSufficientRegistrationBalance(pricing, asset, balances),
+            hasSufficientRegistrationBalance(pricing, asset, balances, trimmedLabel, years),
         ) ?? null)
       : null;
 
@@ -262,7 +272,7 @@ export function RegisterView() {
       const livePricing = pricing ?? (await ansClient.fetchPricingConfig());
       const payment =
         livePricing?.feesEnabled
-          ? { pricing: livePricing, asset: effectiveAsset }
+          ? { pricing: livePricing, asset: effectiveAsset, years }
           : undefined;
       setStep("setup");
       const outcome = await submitWithWindowArch(
@@ -271,6 +281,7 @@ export function RegisterView() {
             decodeArchAddress(actorAddress),
             label.trim().toLowerCase(),
             payment,
+            { years },
           ),
         (next) => {
           setProgress(next);
@@ -331,10 +342,10 @@ export function RegisterView() {
         </h1>
         <p className="checkout-subtitle">
           {feesEnabled && pricing
-            ? "Permanent on-chain ownership on Arch. Pay with aUSD or aBTC."
+            ? "Annual on-chain registration on Arch with a 90-day renewal grace period. Pay with aUSD or aBTC."
             : network === "testnet"
-              ? "Free on testnet with permanent ownership. Review your name and approve in your wallet."
-              : "Permanent on-chain ownership on Arch Mainnet."}
+              ? "Annual registration on Arch Testnet with a 90-day grace period. Review your name and approve in your wallet."
+              : "Annual on-chain registration on Arch Mainnet."}
         </p>
 
         <ol className="checkout-steps" aria-label="Registration progress">
@@ -399,11 +410,36 @@ export function RegisterView() {
             </span>
           </div>
 
-          <div className="hig-kv-row">
+          <div className="hig-kv-row checkout-payment-row">
             <span className="hig-kv-label">Duration</span>
-            <span className="hig-kv-value">
-              <span className="hig-kv-text">Permanent</span>
-            </span>
+            <div className="checkout-payment-control">
+              <div className="segmented-control" role="group" aria-label="Registration duration">
+                {REGISTRATION_YEAR_OPTIONS.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    className={
+                      years === option
+                        ? "segmented-option is-active"
+                        : "segmented-option"
+                    }
+                    aria-pressed={years === option}
+                    onClick={() => setYears(option)}
+                  >
+                    {option} {option === 1 ? "yr" : "yrs"}
+                  </button>
+                ))}
+              </div>
+              {feesEnabled && pricing ? (
+                <span className="checkout-balance-line mono">
+                  {formatRegistrationFeeDetail(annualFee, effectiveAsset)}/yr · 90-day grace
+                </span>
+              ) : (
+                <span className="checkout-balance-line">
+                  {years} {years === 1 ? "year" : "years"} · 90-day renewal grace
+                </span>
+              )}
+            </div>
           </div>
 
           {feesEnabled && pricing ? (
@@ -475,6 +511,8 @@ export function RegisterView() {
           <FundingGuide
             pricing={pricing}
             selectedAsset={effectiveAsset}
+            label={trimmedLabel}
+            years={years}
             insufficient={insufficientBalance}
             alternateFundedAsset={alternateFundedAsset}
             onSelectAsset={handleSelectAsset}

@@ -1,4 +1,4 @@
-//! Permanent-registration registry for the ANS `.arch` namespace (testnet + mainnet).
+//! Annual-registration & grandfathered-permanent registry for the ANS `.arch` namespace (testnet + mainnet).
 
 use ans_protocol::{
     derive::{
@@ -7,18 +7,19 @@ use ans_protocol::{
         namespace_hash, record_key_hash,
     },
     instruction::NameInstruction,
-    name::validate_label,
+    name::{name_hash as compute_name_hash, validate_label},
     state::{
-        decode_state, encode_state, AccountHeader, ArchAddress, BitcoinNetwork, ListingAccount,
-        OfferAccount, PricingConfig, QuoteCurrency, RecordAccount, RecordType, RecordValue,
-        RegistryConfig, LISTING_ACCOUNT_DISCRIMINATOR, NAME_ACCOUNT_DISCRIMINATOR,
-        OFFER_ACCOUNT_DISCRIMINATOR, PRICING_CONFIG_DISCRIMINATOR, REGISTRY_CONFIG_DISCRIMINATOR,
+        decode_pricing_config, decode_state, encode_pricing_config, encode_state, AccountHeader,
+        ArchAddress, BitcoinNetwork, ListingAccount, OfferAccount, PricingConfig, QuoteCurrency,
+        RecordAccount, RecordType, RecordValue, RegistryConfig, DEFAULT_GRACE_PERIOD_SECS,
+        LISTING_ACCOUNT_DISCRIMINATOR, NAME_ACCOUNT_DISCRIMINATOR, OFFER_ACCOUNT_DISCRIMINATOR,
+        REGISTRY_CONFIG_DISCRIMINATOR,
     },
 };
 use arch_program::{
     account::{AccountInfo, AccountMeta},
     instruction::Instruction,
-    program::{invoke, invoke_signed_unchecked, next_account_info},
+    program::{get_clock, invoke, invoke_signed_unchecked, next_account_info},
     program_error::ProgramError,
     pubkey::Pubkey,
     rent::minimum_rent,
@@ -105,7 +106,14 @@ pub fn process_instruction<'a>(
             network_id,
             namespace_authority,
         } => initialize_registry(program_id, accounts, network_id, namespace_authority),
-        NameInstruction::Register { label, .. } => register(program_id, accounts, label),
+        NameInstruction::Register {
+            label,
+            duration_slots,
+        } => register(program_id, accounts, label, duration_slots),
+        NameInstruction::Renew {
+            name_hash,
+            duration_slots,
+        } => renew(program_id, accounts, name_hash, duration_slots),
         NameInstruction::Transfer {
             name_hash,
             new_owner,
@@ -177,6 +185,43 @@ pub fn process_instruction<'a>(
             abtc_fee,
             fees_enabled,
         ),
+        NameInstruction::SetTieredPricing {
+            usdt_mint,
+            usdt_treasury_ata,
+            usdt_fee_5plus,
+            usdt_fee_4,
+            usdt_fee_3,
+            usdt_fee_2,
+            usdt_fee_1,
+            abtc_mint,
+            abtc_treasury_ata,
+            abtc_fee_5plus,
+            abtc_fee_4,
+            abtc_fee_3,
+            abtc_fee_2,
+            abtc_fee_1,
+            grace_period_secs,
+            fees_enabled,
+        } => set_tiered_pricing(
+            program_id,
+            accounts,
+            usdt_mint,
+            usdt_treasury_ata,
+            usdt_fee_5plus,
+            usdt_fee_4,
+            usdt_fee_3,
+            usdt_fee_2,
+            usdt_fee_1,
+            abtc_mint,
+            abtc_treasury_ata,
+            abtc_fee_5plus,
+            abtc_fee_4,
+            abtc_fee_3,
+            abtc_fee_2,
+            abtc_fee_1,
+            grace_period_secs,
+            fees_enabled,
+        ),
         _ => Err(ProgramError::InvalidInstructionData),
     }
 }
@@ -230,7 +275,52 @@ fn initialize_registry(
     } else {
         return Err(ProgramError::IncorrectProgramId);
     }
-    store(authority, config, &state)
+    store(authority, config, accounts, &state)
+}
+
+fn write_pricing_config(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    state: &PricingConfig,
+) -> Result<(), ProgramError> {
+    let iterator = &mut accounts.iter();
+    let authority = next_account_info(iterator)?;
+    let config_account = next_account_info(iterator)?;
+    let pricing_account = next_account_info(iterator)?;
+    require_signer(authority)?;
+    let config = load_config(program_id, config_account)?;
+    if authority.key.serialize() != config.namespace_authority {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if state.network_id != config.network_id {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let expected =
+        derive_pricing_address(program_id.serialize(), config.network_id, &config.namespace);
+    require_address(pricing_account, expected)?;
+    let bytes = encode_pricing_config(state);
+    let network = config.network_id.to_le_bytes();
+    let namespace = namespace_hash(ARCH_NAMESPACE);
+    let seeds = [
+        b"ans:pricing:v1".as_slice(),
+        network.as_slice(),
+        namespace.as_slice(),
+    ];
+    if pricing_account.owner == program_id {
+        // Update existing pricing config in place (supports v1 -> v2 realloc).
+    } else if pricing_account.data_is_empty() {
+        create_pda(
+            program_id,
+            authority,
+            pricing_account,
+            accounts,
+            &seeds,
+            bytes.len(),
+        )?;
+    } else {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    store_bytes(authority, pricing_account, accounts, &bytes)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -245,17 +335,7 @@ fn set_pricing(
     abtc_fee: u64,
     fees_enabled: bool,
 ) -> Result<(), ProgramError> {
-    let iterator = &mut accounts.iter();
-    let authority = next_account_info(iterator)?;
-    let config_account = next_account_info(iterator)?;
-    let pricing_account = next_account_info(iterator)?;
-    require_signer(authority)?;
-    let config = load_config(program_id, config_account)?;
-    if authority.key.serialize() != config.namespace_authority {
-        return Err(ProgramError::MissingRequiredSignature);
-    }
-    let expected = derive_pricing_address(program_id.serialize(), config.network_id, &config.namespace);
-    require_address(pricing_account, expected)?;
+    let config = load_config(program_id, next_account_info(&mut accounts.iter().skip(1))?)?;
     let state = pricing::build_pricing_config(
         config.network_id,
         usdt_mint,
@@ -266,37 +346,61 @@ fn set_pricing(
         abtc_fee,
         fees_enabled,
     )?;
-    let bytes = encode_state(&state);
-    let network = config.network_id.to_le_bytes();
-    let namespace = namespace_hash(ARCH_NAMESPACE);
-    let seeds = [
-        b"ans:pricing:v1".as_slice(),
-        network.as_slice(),
-        namespace.as_slice(),
-    ];
-    if pricing_account.owner == program_id {
-        // Update existing pricing config in place.
-    } else if pricing_account.data_is_empty() {
-        create_pda(
-            program_id,
-            authority,
-            pricing_account,
-            accounts,
-            &seeds,
-            bytes.len(),
-        )?;
-    } else {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    store(authority, pricing_account, &state)
+    write_pricing_config(program_id, accounts, &state)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_tiered_pricing(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    usdt_mint: ArchAddress,
+    usdt_treasury_ata: ArchAddress,
+    usdt_fee_5plus: u64,
+    usdt_fee_4: u64,
+    usdt_fee_3: u64,
+    usdt_fee_2: u64,
+    usdt_fee_1: u64,
+    abtc_mint: ArchAddress,
+    abtc_treasury_ata: ArchAddress,
+    abtc_fee_5plus: u64,
+    abtc_fee_4: u64,
+    abtc_fee_3: u64,
+    abtc_fee_2: u64,
+    abtc_fee_1: u64,
+    grace_period_secs: u64,
+    fees_enabled: bool,
+) -> Result<(), ProgramError> {
+    let config = load_config(program_id, next_account_info(&mut accounts.iter().skip(1))?)?;
+    let state = pricing::build_tiered_pricing_config(
+        config.network_id,
+        usdt_mint,
+        usdt_treasury_ata,
+        usdt_fee_5plus,
+        usdt_fee_4,
+        usdt_fee_3,
+        usdt_fee_2,
+        usdt_fee_1,
+        abtc_mint,
+        abtc_treasury_ata,
+        abtc_fee_5plus,
+        abtc_fee_4,
+        abtc_fee_3,
+        abtc_fee_2,
+        abtc_fee_1,
+        grace_period_secs,
+        fees_enabled,
+    )?;
+    write_pricing_config(program_id, accounts, &state)
 }
 
 fn register(
     program_id: &Pubkey,
     accounts: &[AccountInfo],
     label: String,
+    duration_slots: u64,
 ) -> Result<(), ProgramError> {
     validate_label(&label).map_err(|_| ProgramError::InvalidInstructionData)?;
+    let years = pricing::normalize_years(duration_slots)?;
     let iterator = &mut accounts.iter();
     let owner = next_account_info(iterator)?;
     let config_account = next_account_info(iterator)?;
@@ -311,24 +415,43 @@ fn register(
         derive_pricing_address(program_id.serialize(), config.network_id, &config.namespace),
     )?;
     let pricing_config = load_optional_pricing(program_id, pricing_account, &config)?;
-    let name = transition::register(label, owner.key.serialize())
+    let grace_period_secs = pricing_config
+        .as_ref()
+        .map(|p| p.grace_period_secs)
+        .unwrap_or(DEFAULT_GRACE_PERIOD_SECS);
+    let now = current_unix_timestamp()?;
+    let target_hash = compute_name_hash(&format!("{label}.arch"))
         .map_err(|_| ProgramError::InvalidInstructionData)?;
     require_address(
         name_account,
-        derive_name_address(program_id.serialize(), &config.namespace, name.name_hash),
+        derive_name_address(program_id.serialize(), &config.namespace, target_hash),
     )?;
-    // Verify name availability before taking any registration fee.
-    if name_account.owner == program_id {
-        match availability::ensure_program_owned_name_available(&name_account.data.borrow()) {
-            Ok(()) => {}
+    // Verify name availability (or expired-past-grace reclaim) before taking any fee.
+    let prior_expired = if name_account.owner == program_id {
+        match availability::ensure_program_owned_name_available(
+            &name_account.data.borrow(),
+            now,
+            grace_period_secs,
+        ) {
+            Ok(prior) => prior,
             Err(ans_protocol::AnsError::NameTaken) => {
                 return Err(ProgramError::AccountAlreadyInitialized);
             }
             Err(_) => return Err(ProgramError::InvalidAccountData),
         }
-    } else if !name_account.data_is_empty() {
+    } else if name_account.data_is_empty() {
+        None
+    } else {
         return Err(ProgramError::IncorrectProgramId);
-    }
+    };
+    let name = transition::register_annual(
+        label,
+        owner.key.serialize(),
+        now,
+        years,
+        prior_expired.as_ref(),
+    )
+    .map_err(|_| ProgramError::InvalidInstructionData)?;
     if let Some(pricing) = pricing_config {
         if pricing.fees_enabled {
             let payer_ata = next_account_info(iterator)?;
@@ -340,6 +463,8 @@ fn register(
             }
             let fee = pricing::resolve_registration_fee(
                 &pricing,
+                name.canonical_label.len(),
+                years,
                 payment_mint.key.serialize(),
                 treasury_ata.key.serialize(),
             )?;
@@ -356,7 +481,57 @@ fn register(
     if name_account.owner != program_id {
         create_pda(program_id, owner, name_account, accounts, &seeds, bytes.len())?;
     }
-    store(owner, name_account, &name)
+    store(owner, name_account, accounts, &name)
+}
+
+fn renew(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    name_hash: [u8; 32],
+    duration_slots: u64,
+) -> Result<(), ProgramError> {
+    let years = pricing::normalize_years(duration_slots)?;
+    let iterator = &mut accounts.iter();
+    let payer = next_account_info(iterator)?;
+    let config_account = next_account_info(iterator)?;
+    let name_account = next_account_info(iterator)?;
+    let pricing_account = next_account_info(iterator)?;
+    require_signer(payer)?;
+    let config = load_config(program_id, config_account)?;
+    ensure_unpaused(&config)?;
+    let mut name = load_name(program_id, name_account, &config, name_hash)?;
+    require_address(
+        pricing_account,
+        derive_pricing_address(program_id.serialize(), config.network_id, &config.namespace),
+    )?;
+    let pricing_config = load_optional_pricing(program_id, pricing_account, &config)?;
+    let grace_period_secs = pricing_config
+        .as_ref()
+        .map(|p| p.grace_period_secs)
+        .unwrap_or(DEFAULT_GRACE_PERIOD_SECS);
+    let now = current_unix_timestamp()?;
+    transition::renew(&mut name, now, grace_period_secs, years)
+        .map_err(|_| ProgramError::Custom(3))?;
+    if let Some(pricing) = pricing_config {
+        if pricing.fees_enabled {
+            let payer_ata = next_account_info(iterator)?;
+            let treasury_ata = next_account_info(iterator)?;
+            let payment_mint = next_account_info(iterator)?;
+            let token_program = next_account_info(iterator)?;
+            if token_program.key.serialize() != TOKEN_PROGRAM_ID_BYTES {
+                return Err(ProgramError::IncorrectProgramId);
+            }
+            let fee = pricing::resolve_registration_fee(
+                &pricing,
+                name.canonical_label.len(),
+                years,
+                payment_mint.key.serialize(),
+                treasury_ata.key.serialize(),
+            )?;
+            transfer_spl_token(payer, payer_ata, treasury_ata, payment_mint, token_program, fee)?;
+        }
+    }
+    store(payer, name_account, accounts, &name)
 }
 
 fn transfer(
@@ -377,6 +552,7 @@ fn transfer(
     let config = load_config(program_id, config_account)?;
     ensure_unpaused(&config)?;
     let mut name = load_name(program_id, name_account, &config, name_hash)?;
+    ensure_name_active(&name, current_unix_timestamp()?)?;
     require_owner(owner, &name.owner)?;
     require_address(
         listing_account,
@@ -386,7 +562,7 @@ fn transfer(
         return Err(ProgramError::Custom(2));
     }
     transition::transfer(&mut name, new_owner);
-    store(owner, name_account, &name)
+    store(owner, name_account, accounts, &name)
 }
 
 fn set_record(
@@ -405,6 +581,7 @@ fn set_record(
     require_signer(owner)?;
     let config = load_config(program_id, config_account)?;
     let name = load_name(program_id, name_account, &config, name_hash)?;
+    ensure_name_active(&name, current_unix_timestamp()?)?;
     require_owner(owner, &name.owner)?;
     let text_key_owned = value.text_key().map(str::to_owned);
     let text_key = text_key_owned.as_deref();
@@ -482,7 +659,7 @@ fn set_record(
             return Err(ProgramError::IncorrectProgramId);
         }
     }
-    store(owner, record_account, &record)
+    store(owner, record_account, accounts, &record)
 }
 
 fn delete_record(
@@ -501,6 +678,7 @@ fn delete_record(
     require_signer(owner)?;
     let config = load_config(program_id, config_account)?;
     let name = load_name(program_id, name_account, &config, name_hash)?;
+    ensure_name_active(&name, current_unix_timestamp()?)?;
     require_owner(owner, &name.owner)?;
     let key_opt = match record_type {
         RecordType::Text => {
@@ -557,6 +735,7 @@ fn set_primary(
     require_signer(owner)?;
     let config = load_config(program_id, config_account)?;
     let mut name = load_name(program_id, name_account, &config, name_hash)?;
+    ensure_name_active(&name, current_unix_timestamp()?)?;
     require_owner(owner, &name.owner)?;
     require_address(
         reverse_account,
@@ -584,8 +763,8 @@ fn set_primary(
     } else {
         return Err(ProgramError::IncorrectProgramId);
     }
-    store(owner, name_account, &name)?;
-    store(owner, reverse_account, &reverse)
+    store(owner, name_account, accounts, &name)?;
+    store(owner, reverse_account, accounts, &reverse)
 }
 
 fn clear_primary(program_id: &Pubkey, accounts: &[AccountInfo]) -> Result<(), ProgramError> {
@@ -621,6 +800,7 @@ fn list_name(
     ensure_unpaused(&config)?;
     ensure_quote_supported(&config, currency)?;
     let name = load_name(program_id, name_account, &config, name_hash)?;
+    ensure_name_active(&name, current_unix_timestamp()?)?;
     require_owner(seller, &name.owner)?;
     let listing_address =
         derive_listing_address(program_id.serialize(), &config.namespace, name_hash);
@@ -646,7 +826,7 @@ fn list_name(
     } else {
         return Err(ProgramError::IncorrectProgramId);
     }
-    store(seller, listing_account, &listing)
+    store(seller, listing_account, accounts, &listing)
 }
 
 fn cancel_listing(
@@ -669,7 +849,7 @@ fn cancel_listing(
         return Err(ProgramError::InvalidAccountData);
     }
     marketplace::deactivate_listing(&mut listing);
-    store(seller, listing_account, &listing)
+    store(seller, listing_account, accounts, &listing)
 }
 
 fn buy_name(
@@ -687,6 +867,7 @@ fn buy_name(
     let config = load_config(program_id, config_account)?;
     ensure_unpaused(&config)?;
     let mut name = load_name(program_id, name_account, &config, name_hash)?;
+    ensure_name_active(&name, current_unix_timestamp()?)?;
     let mut listing = load_active_listing(program_id, listing_account, &config, name_hash)?;
     if name.owner != listing.seller {
         return Err(ProgramError::InvalidAccountData);
@@ -725,8 +906,8 @@ fn buy_name(
     }
     transition::transfer(&mut name, buyer.key.serialize());
     marketplace::deactivate_listing(&mut listing);
-    store(buyer, name_account, &name)?;
-    store(buyer, listing_account, &listing)
+    store(buyer, name_account, accounts, &name)?;
+    store(buyer, listing_account, accounts, &listing)
 }
 
 fn make_offer(
@@ -749,6 +930,7 @@ fn make_offer(
     ensure_unpaused(&config)?;
     ensure_quote_supported(&config, currency)?;
     let name = load_name(program_id, name_account, &config, name_hash)?;
+    ensure_name_active(&name, current_unix_timestamp()?)?;
     if name.owner == buyer.key.serialize() {
         return Err(ProgramError::InvalidInstructionData);
     }
@@ -786,7 +968,7 @@ fn make_offer(
     } else {
         return Err(ProgramError::IncorrectProgramId);
     }
-    store(buyer, offer_account, &offer)?;
+    store(buyer, offer_account, accounts, &offer)?;
     if currency == QuoteCurrency::Arch {
         transfer_lamports(buyer, offer_account, price)?;
     }
@@ -816,7 +998,7 @@ fn cancel_offer(
         transfer_lamports(offer_account, buyer, offer.price)?;
     }
     marketplace::deactivate_offer(&mut offer);
-    store(buyer, offer_account, &offer)
+    store(buyer, offer_account, accounts, &offer)
 }
 
 fn accept_offer(
@@ -836,6 +1018,7 @@ fn accept_offer(
     let config = load_config(program_id, config_account)?;
     ensure_unpaused(&config)?;
     let mut name = load_name(program_id, name_account, &config, name_hash)?;
+    ensure_name_active(&name, current_unix_timestamp()?)?;
     require_owner(seller, &name.owner)?;
     if buyer.key.serialize() != buyer_key {
         return Err(ProgramError::InvalidAccountData);
@@ -877,10 +1060,10 @@ fn accept_offer(
     if listing_is_active(listing_account)? {
         let mut listing = load::<ListingAccount>(listing_account)?;
         marketplace::deactivate_listing(&mut listing);
-        store(seller, listing_account, &listing)?;
+        store(seller, listing_account, accounts, &listing)?;
     }
-    store(seller, name_account, &name)?;
-    store(seller, offer_account, &offer)
+    store(seller, name_account, accounts, &name)?;
+    store(seller, offer_account, accounts, &offer)
 }
 
 fn transfer_lamports(
@@ -1033,10 +1216,7 @@ fn load_optional_pricing(
     if account.owner != program_id {
         return Err(ProgramError::IncorrectProgramId);
     }
-    let pricing = load::<PricingConfig>(account)?;
-    pricing
-        .header
-        .validate(PRICING_CONFIG_DISCRIMINATOR)
+    let pricing = decode_pricing_config(&account.data.borrow())
         .map_err(|_| ProgramError::InvalidAccountData)?;
     if pricing.network_id != config.network_id {
         return Err(ProgramError::InvalidAccountData);
@@ -1099,21 +1279,39 @@ fn create_pda(
     )
 }
 
-fn fund_rent_exempt(payer: &AccountInfo, account: &AccountInfo, space: usize) -> Result<(), ProgramError> {
+fn fund_rent_exempt(
+    payer: &AccountInfo,
+    account: &AccountInfo,
+    accounts: &[AccountInfo],
+    space: usize,
+) -> Result<(), ProgramError> {
     let required = minimum_rent(space);
     let current = account.lamports();
     if current >= required {
         return Ok(());
     }
     let needed = required.saturating_sub(current);
-    let mut payer_lamports = payer.try_borrow_mut_lamports()?;
-    let mut account_lamports = account.try_borrow_mut_lamports()?;
-    if **payer_lamports < needed {
-        return Err(ProgramError::InsufficientFunds);
+    invoke_signed_unchecked(
+        &system_instruction::transfer(payer.key, account.key, needed),
+        accounts,
+        &[],
+    )
+}
+
+fn current_unix_timestamp() -> Result<u64, ProgramError> {
+    let ts = get_clock().unix_timestamp;
+    u64::try_from(ts).map_err(|_| ProgramError::InvalidAccountData)
+}
+
+fn ensure_name_active(
+    name: &ans_protocol::NameAccount,
+    now_secs: u64,
+) -> Result<(), ProgramError> {
+    if availability::is_name_active(name, now_secs) {
+        Ok(())
+    } else {
+        Err(ProgramError::Custom(3))
     }
-    **payer_lamports -= needed;
-    **account_lamports += needed;
-    Ok(())
 }
 
 fn config_is_initialized(account: &AccountInfo) -> bool {
@@ -1139,14 +1337,24 @@ fn load<T: BorshDeserialize>(account: &AccountInfo) -> Result<T, ProgramError> {
 fn store<T: borsh::BorshSerialize>(
     payer: &AccountInfo,
     account: &AccountInfo,
+    accounts: &[AccountInfo],
     state: &T,
 ) -> Result<(), ProgramError> {
     let bytes = encode_state(state);
-    fund_rent_exempt(payer, account, bytes.len())?;
+    store_bytes(payer, account, accounts, &bytes)
+}
+
+fn store_bytes(
+    payer: &AccountInfo,
+    account: &AccountInfo,
+    accounts: &[AccountInfo],
+    bytes: &[u8],
+) -> Result<(), ProgramError> {
+    fund_rent_exempt(payer, account, accounts, bytes.len())?;
     if account.data_len() != bytes.len() {
         account.realloc(bytes.len(), false)?;
     }
-    account.data.borrow_mut().copy_from_slice(&bytes);
+    account.data.borrow_mut().copy_from_slice(bytes);
     Ok(())
 }
 
