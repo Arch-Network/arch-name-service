@@ -7,6 +7,7 @@ import {
 import {
   accountMismatchFromError,
   accountMismatchUserMessage,
+  allowedListingCurrencies,
   allowedQuoteCurrencies,
   AnsStepError,
   approvalNotice,
@@ -74,12 +75,14 @@ describe("ans manager helpers", () => {
     localStorage.removeItem(NETWORK_STORAGE_KEY);
     expect(getActiveNetwork()).toBe("mainnet");
     expect(getWalletKitConfig().network).toBe("mainnet");
+    expect(allowedListingCurrencies()).toEqual(["Arch", "Usd"]);
     expect(allowedQuoteCurrencies()).toEqual(["Arch"]);
 
     setActiveNetwork("testnet");
     expect(getActiveNetwork()).toBe("testnet");
     expect(localStorage.getItem(NETWORK_STORAGE_KEY)).toBe("testnet");
     expect(getWalletKitConfig().network).toBe("testnet4");
+    expect(allowedListingCurrencies()).toEqual(["Arch", "Usd", "Btc"]);
     expect(allowedQuoteCurrencies()).toEqual(["Arch", "Btc"]);
   });
 

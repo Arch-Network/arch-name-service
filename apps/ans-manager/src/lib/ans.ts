@@ -9,6 +9,7 @@ import {
   loadTestnetManifest,
   makeAnsSigner,
   signAndSendInstruction,
+  signAndSendInstructions,
   waitForTransaction,
   type AnsTransport,
   type BuiltInstruction,
@@ -32,6 +33,7 @@ import {
   MAINNET_PENDING_MESSAGE,
   MainnetDeploymentPendingError,
   NETWORK_STORAGE_KEY,
+  allowedListingCurrencies,
   allowedQuoteCurrencies,
   getActiveExplorerRestUrl,
   getActiveManifest,
@@ -64,6 +66,7 @@ export {
   MAINNET_PENDING_MESSAGE,
   MainnetDeploymentPendingError,
   NETWORK_STORAGE_KEY,
+  allowedListingCurrencies,
   allowedQuoteCurrencies,
   getActiveExplorerRestUrl,
   getActiveManifest,
@@ -1060,7 +1063,7 @@ export async function reconnectArchWallet(): Promise<ConnectedArchAccount> {
  */
 export type InstructionBuilder = (
   actorArchAddress: string,
-) => BuiltInstruction | Promise<BuiltInstruction>;
+) => BuiltInstruction | BuiltInstruction[] | Promise<BuiltInstruction | BuiltInstruction[]>;
 
 export type SubmitOutcome = {
   txid: string;
@@ -1210,9 +1213,9 @@ async function runSubmitAttempt(params: {
       await createArchAccountWithFaucet(actorArchAddress, signWithActor);
       phase = "mutation";
     }
-    const txid = await signAndSendInstruction({
+    const built = await params.build(actorArchAddress);
+    const runnerOpts = {
       transport: getActiveTransport(),
-      instruction: await params.build(actorArchAddress),
       feePayer: requireArchKey(actorArchAddress),
       signer: makeAnsSigner({
         async signArchMessageHash({ messageHashHex }) {
@@ -1229,7 +1232,10 @@ async function runSubmitAttempt(params: {
       isComplete: params.confirmEffect
         ? () => params.confirmEffect!(actorArchAddress)
         : undefined,
-    });
+    };
+    const txid = Array.isArray(built)
+      ? await signAndSendInstructions({ ...runnerOpts, instructions: built })
+      : await signAndSendInstruction({ ...runnerOpts, instruction: built });
     return { txid, confirmed: true };
   } catch (error) {
     // Accepted but not yet confirmed. The transaction exists on the network,

@@ -75,13 +75,15 @@ fn expected_abtc_mint(config: &RegistryConfig) -> Result<[u8; 32], ProgramError>
     }
 }
 
-fn ensure_quote_supported(
+fn ensure_offer_quote_supported(
     config: &RegistryConfig,
     currency: QuoteCurrency,
 ) -> Result<(), ProgramError> {
     match currency {
         QuoteCurrency::Arch => Ok(()),
         QuoteCurrency::Btc => expected_abtc_mint(config).map(|_| ()),
+        // Fixed-price aUSD listings settle directly on BuyName; offers stay ARCH-only.
+        QuoteCurrency::Usd => Err(ProgramError::InvalidInstructionData),
     }
 }
 
@@ -798,7 +800,22 @@ fn list_name(
     require_signer(seller)?;
     let config = load_config(program_id, config_account)?;
     ensure_unpaused(&config)?;
-    ensure_quote_supported(&config, currency)?;
+    match currency {
+        QuoteCurrency::Arch => {}
+        QuoteCurrency::Btc => {
+            expected_abtc_mint(&config)?;
+        }
+        QuoteCurrency::Usd => {
+            let _system_program = next_account_info(iterator)?;
+            let pricing_account = next_account_info(iterator)?;
+            require_address(
+                pricing_account,
+                derive_pricing_address(program_id.serialize(), config.network_id, &config.namespace),
+            )?;
+            let pricing = load_optional_pricing(program_id, pricing_account, &config)?;
+            marketplace::resolve_usd_listing_mint(pricing.as_ref())?;
+        }
+    }
     let name = load_name(program_id, name_account, &config, name_hash)?;
     ensure_name_active(&name, current_unix_timestamp()?)?;
     require_owner(seller, &name.owner)?;
@@ -888,17 +905,36 @@ fn buy_name(
             let mint = next_account_info(iterator)?;
             let token_program = next_account_info(iterator)?;
             let expected_mint = expected_abtc_mint(&config)?;
-            if mint.key.serialize() != expected_mint {
-                return Err(ProgramError::InvalidAccountData);
-            }
-            if token_program.key.serialize() != TOKEN_PROGRAM_ID_BYTES {
-                return Err(ProgramError::IncorrectProgramId);
-            }
-            transfer_spl_token(
+            verify_and_transfer_spl_token(
                 buyer,
                 buyer_ata,
                 seller_ata,
+                &listing.seller,
                 mint,
+                &expected_mint,
+                token_program,
+                listing.price,
+            )?;
+        }
+        QuoteCurrency::Usd => {
+            let buyer_ata = next_account_info(iterator)?;
+            let seller_ata = next_account_info(iterator)?;
+            let mint = next_account_info(iterator)?;
+            let token_program = next_account_info(iterator)?;
+            let pricing_account = next_account_info(iterator)?;
+            require_address(
+                pricing_account,
+                derive_pricing_address(program_id.serialize(), config.network_id, &config.namespace),
+            )?;
+            let pricing = load_optional_pricing(program_id, pricing_account, &config)?;
+            let expected_mint = marketplace::resolve_usd_listing_mint(pricing.as_ref())?;
+            verify_and_transfer_spl_token(
+                buyer,
+                buyer_ata,
+                seller_ata,
+                &listing.seller,
+                mint,
+                &expected_mint,
                 token_program,
                 listing.price,
             )?;
@@ -928,7 +964,7 @@ fn make_offer(
     require_signer(buyer)?;
     let config = load_config(program_id, config_account)?;
     ensure_unpaused(&config)?;
-    ensure_quote_supported(&config, currency)?;
+    ensure_offer_quote_supported(&config, currency)?;
     let name = load_name(program_id, name_account, &config, name_hash)?;
     ensure_name_active(&name, current_unix_timestamp()?)?;
     if name.owner == buyer.key.serialize() {
@@ -1035,20 +1071,19 @@ fn accept_offer(
             let mint = next_account_info(iterator)?;
             let token_program = next_account_info(iterator)?;
             let expected_mint = expected_abtc_mint(&config)?;
-            if mint.key.serialize() != expected_mint {
-                return Err(ProgramError::InvalidAccountData);
-            }
-            if token_program.key.serialize() != TOKEN_PROGRAM_ID_BYTES {
-                return Err(ProgramError::IncorrectProgramId);
-            }
-            transfer_spl_token(
+            verify_and_transfer_spl_token(
                 buyer,
                 buyer_ata,
                 seller_ata,
+                &name.owner,
                 mint,
+                &expected_mint,
                 token_program,
                 offer.price,
             )?;
+        }
+        QuoteCurrency::Usd => {
+            return Err(ProgramError::InvalidInstructionData);
         }
     }
     transition::transfer(&mut name, buyer_key);
@@ -1064,6 +1099,39 @@ fn accept_offer(
     }
     store(seller, name_account, accounts, &name)?;
     store(seller, offer_account, accounts, &offer)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_and_transfer_spl_token<'a>(
+    authority: &AccountInfo<'a>,
+    source: &AccountInfo<'a>,
+    destination: &AccountInfo<'a>,
+    expected_destination_owner: &ArchAddress,
+    mint: &AccountInfo<'a>,
+    expected_mint: &ArchAddress,
+    token_program: &AccountInfo<'a>,
+    amount: u64,
+) -> Result<(), ProgramError> {
+    if mint.key.serialize() != *expected_mint {
+        return Err(ProgramError::InvalidAccountData);
+    }
+    if token_program.key.serialize() != TOKEN_PROGRAM_ID_BYTES {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    if source.owner.serialize() != TOKEN_PROGRAM_ID_BYTES
+        || destination.owner.serialize() != TOKEN_PROGRAM_ID_BYTES
+    {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    {
+        let src_data = source.data.borrow();
+        marketplace::validate_spl_token_account(&src_data, expected_mint, &authority.key.serialize())?;
+    }
+    {
+        let dst_data = destination.data.borrow();
+        marketplace::validate_spl_token_account(&dst_data, expected_mint, expected_destination_owner)?;
+    }
+    transfer_spl_token(authority, source, destination, mint, token_program, amount)
 }
 
 fn transfer_lamports(

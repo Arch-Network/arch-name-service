@@ -13,7 +13,7 @@ import type { QuoteBalance } from "../lib/quote-balance";
 type QuoteAmountSelectorProps = {
   amount: string;
   currency: QuoteCurrency;
-  /** Restrict selectable quote currencies (mainnet is ARCH-only; testnet allows ARCH + aBTC). */
+  /** Restrict selectable quote currencies (offers: ARCH on mainnet; listings: ARCH + aUSD). */
   allowedCurrencies?: readonly QuoteCurrency[];
   label?: string;
   /** Omit to hide the balance row (listings do not escrow funds). */
@@ -126,7 +126,13 @@ export function QuoteAmountSelector({
               inputMode="decimal"
               autoComplete="off"
               spellCheck={false}
-              placeholder={effectiveCurrency === "Btc" ? "0.001" : "1.0"}
+              placeholder={
+                effectiveCurrency === "Btc"
+                  ? "0.001"
+                  : effectiveCurrency === "Usd"
+                    ? "25.00"
+                    : "1.0"
+              }
               value={amount}
               aria-invalid={tooPrecise || overBalance}
               aria-describedby={helpId}
@@ -162,6 +168,11 @@ export function QuoteAmountSelector({
           {effectiveCurrency === "Btc" ? (
             <p className="quote-amount-note">
               aBTC is Arch Bitcoin (8 decimals), not a native Bitcoin UTXO.
+            </p>
+          ) : null}
+          {effectiveCurrency === "Usd" ? (
+            <p className="quote-amount-note">
+              aUSD is Arch USD (6 decimals). Fixed-price sales settle directly into your aUSD token account.
             </p>
           ) : null}
         </div>

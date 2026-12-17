@@ -237,12 +237,25 @@ describe("marketplace helpers", () => {
           listedAt: 1700000005000,
         },
       },
+      {
+        name: "felix.arch",
+        ownerDisplay: "owner2",
+        registeredAtSlot: 43n,
+        registeredAt: 1700000001000,
+        listing: {
+          currency: "Usd",
+          price: 25_000_000n,
+          listedAtSlot: 100n,
+          listedAt: 1700000006000,
+        },
+      },
     ];
 
     writeCachedExploreEntries("mainnet", snapshot);
     clearCachedExploreEntries("mainnet");
 
     expect(readCachedExploreEntries("mainnet")).toEqual(snapshot);
+    expect(marketplaceFloors(snapshot).Usd?.name).toBe("felix.arch");
     expect(readCachedExploreEntries("testnet")).toBeNull();
   });
 });

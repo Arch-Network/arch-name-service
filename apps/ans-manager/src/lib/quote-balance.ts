@@ -49,6 +49,7 @@ export function spendableFrom(total: bigint, reserved: bigint): QuoteBalance {
 export async function fetchQuoteBalance(
   ownerArchAddress: string,
   currency: QuoteCurrency,
+  opts?: { mint?: Uint8Array },
 ): Promise<QuoteBalance> {
   const owner = decodeArchAddress(ownerArchAddress);
 
@@ -58,9 +59,24 @@ export async function fetchQuoteBalance(
     return spendableFrom(lamports, ARCH_OFFER_RESERVE_LAMPORTS);
   }
 
+  let mint: Uint8Array;
+  if (currency === "Usd") {
+    if (opts?.mint) {
+      mint = opts.mint;
+    } else {
+      const pricing = await ansClient.fetchPricingConfig();
+      if (!pricing || pricing.usdtMint.every((b) => b === 0)) {
+        return spendableFrom(0n, 0n);
+      }
+      mint = pricing.usdtMint;
+    }
+  } else {
+    mint = opts?.mint ?? TESTNET_ABTC_MINT;
+  }
+
   const ata = deriveTokenAta(
     owner,
-    TESTNET_ABTC_MINT,
+    mint,
     TOKEN_PROGRAM_ID,
     ASSOCIATED_TOKEN_PROGRAM_ID,
   );

@@ -68,7 +68,7 @@ export type NameInstruction =
     };
 
 const RECORD_TYPES: RecordType[] = ["ArchOwner", "BitcoinTaproot", "TokenAta", "Text"];
-const QUOTE_CURRENCIES: QuoteCurrency[] = ["Arch", "Btc"];
+const QUOTE_CURRENCIES: QuoteCurrency[] = ["Arch", "Btc", "Usd"];
 
 function encodeOptionBool(writer: BorshWriter, value: boolean | null): void {
   if (value === null) {

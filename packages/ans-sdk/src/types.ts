@@ -66,7 +66,7 @@ export interface ReverseAccount {
   updatedAtSlot: bigint;
 }
 
-export type QuoteCurrency = "Arch" | "Btc";
+export type QuoteCurrency = "Arch" | "Btc" | "Usd";
 
 export interface ListingAccount {
   header: AccountHeader;

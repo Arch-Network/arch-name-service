@@ -20,6 +20,7 @@ describe("domain-profile helpers", () => {
   it("formats quote amounts and sorts offers", () => {
     expect(formatQuoteAmount(1_500_000_000n, "Arch")).toBe("1.5 ARCH");
     expect(formatQuoteAmount(100_000n, "Btc")).toBe("0.001 aBTC");
+    expect(formatQuoteAmount(25_000_000n, "Usd")).toBe("25 aUSD");
     expect(
       sortOffersByPriceDesc([
         { price: 1n },

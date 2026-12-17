@@ -69,6 +69,7 @@ export {
   buildCancelListingInstruction,
   buildCancelOfferInstruction,
   buildClearPrimaryInstruction,
+  buildCreateAssociatedTokenAccountIdempotentInstruction,
   buildDeleteRecordInstruction,
   buildListNameInstruction,
   buildMakeOfferInstruction,
@@ -141,7 +142,10 @@ export {
   waitForTransaction,
   type ConfirmOutcome,
 } from "./transactions/confirm.js";
-export { signAndSendInstruction } from "./transactions/runner.js";
+export {
+  signAndSendInstruction,
+  signAndSendInstructions,
+} from "./transactions/runner.js";
 export type {
   AccountAt,
   AccountMeta,

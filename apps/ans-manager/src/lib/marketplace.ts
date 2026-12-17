@@ -1,3 +1,4 @@
+import type { QuoteCurrency } from "@arch-network/ans-sdk";
 import type { AnsNetwork } from "./network";
 import { labelFromCanonical } from "./register-handoff";
 import { QUOTE_DECIMALS } from "./quote-amount";
@@ -13,7 +14,7 @@ export type MarketplaceEntry = {
    */
   registeredAt?: number | null;
   listing?: {
-    currency: "Arch" | "Btc";
+    currency: QuoteCurrency;
     price: bigint;
     /** Slot when the active listing was created; used for "newest listings". */
     listedAtSlot?: bigint;
@@ -272,8 +273,8 @@ export function listedEntries(
 /** Lowest active ask per quote currency. Mixed books stay separate until FX exists. */
 export function marketplaceFloors(
   entries: ReadonlyArray<MarketplaceEntry>,
-): Partial<Record<"Arch" | "Btc", MarketplaceEntry>> {
-  const floors: Partial<Record<"Arch" | "Btc", MarketplaceEntry>> = {};
+): Partial<Record<QuoteCurrency, MarketplaceEntry>> {
+  const floors: Partial<Record<QuoteCurrency, MarketplaceEntry>> = {};
   for (const entry of listedEntries(entries)) {
     const listing = entry.listing!;
     const current = floors[listing.currency];
@@ -336,7 +337,7 @@ type SerializedMarketplaceEntry = {
   registeredAtSlot: string;
   registeredAt?: number | null;
   listing?: {
-    currency: "Arch" | "Btc";
+    currency: QuoteCurrency;
     price: string;
     listedAtSlot?: string;
     listedAt?: number | null;
@@ -373,7 +374,10 @@ function deserializeEntry(raw: unknown): MarketplaceEntry | null {
   let listing: MarketplaceEntry["listing"] = null;
   if (item.listing && typeof item.listing === "object") {
     const l = item.listing;
-    if ((l.currency !== "Arch" && l.currency !== "Btc") || typeof l.price !== "string") {
+    if (
+      (l.currency !== "Arch" && l.currency !== "Btc" && l.currency !== "Usd") ||
+      typeof l.price !== "string"
+    ) {
       return null;
     }
     listing = {

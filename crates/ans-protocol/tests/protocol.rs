@@ -343,3 +343,34 @@ fn pricing_config_codec_and_derivation_round_trip() {
     assert_ne!(pricing_addr, derive_config_address(PROGRAM_ID, 1, ".arch"));
     assert_ne!(pricing_addr, derive_pricing_address(PROGRAM_ID, 2, ".arch"));
 }
+
+#[test]
+fn usd_listing_and_instruction_codec_round_trip() {
+    use ans_protocol::{
+        instruction::NameInstruction,
+        state::{ListingAccount, QuoteCurrency, LISTING_ACCOUNT_DISCRIMINATOR},
+    };
+
+    let hash = name_hash("alice.arch").unwrap();
+    let listing = ListingAccount {
+        header: AccountHeader::initialized(LISTING_ACCOUNT_DISCRIMINATOR),
+        name_hash: hash,
+        seller: OWNER,
+        currency: QuoteCurrency::Usd,
+        price: 25_000_000,
+        created_at_slot: 0,
+        active: true,
+    };
+    let encoded_listing = encode_state(&listing);
+    assert_eq!(decode_state::<ListingAccount>(&encoded_listing).unwrap(), listing);
+
+    let ix = NameInstruction::ListName {
+        name_hash: hash,
+        currency: QuoteCurrency::Usd,
+        price: 25_000_000,
+    };
+    let encoded_ix = encode_state(&ix);
+    assert_eq!(decode_state::<NameInstruction>(&encoded_ix).unwrap(), ix);
+    // Variant tag for QuoteCurrency::Usd must be 2 (Arch = 0, Btc = 1, Usd = 2).
+    assert_eq!(encoded_ix[1 + 32], 2);
+}

@@ -629,6 +629,7 @@ export class AnsClient {
       programId: this.programId,
       seller,
       registryConfig: this.registryConfigAddress,
+      pricingConfig: this.pricingConfigAddress,
       namespace: this.manifest.namespace,
       name,
       currency,
@@ -651,18 +652,20 @@ export class AnsClient {
     seller: ArchAddress,
     name: string,
     currency: QuoteCurrency,
-    tokenAccounts?: { buyerAta: ArchAddress; sellerAta: ArchAddress },
+    tokenAccounts?: { buyerAta: ArchAddress; sellerAta: ArchAddress; mint?: ArchAddress },
   ): BuiltInstruction {
     return buildBuyNameInstruction({
       programId: this.programId,
       buyer,
       seller,
       registryConfig: this.registryConfigAddress,
+      pricingConfig: this.pricingConfigAddress,
       namespace: this.manifest.namespace,
       name,
       currency,
       buyerAta: tokenAccounts?.buyerAta,
       sellerAta: tokenAccounts?.sellerAta,
+      mint: tokenAccounts?.mint,
     });
   }
 

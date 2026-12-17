@@ -33,9 +33,9 @@ function hexToBytes(hex: string): Uint8Array {
  * already been applied on-chain still had to sit out the indexing lag before
  * anyone could say so.
  */
-export async function signAndSendInstruction(params: {
+export async function signAndSendInstructions(params: {
   transport: AnsTransport;
-  instruction: BuiltInstruction;
+  instructions: BuiltInstruction[];
   feePayer: ArchAddress;
   signer: TransactionSigner;
   confirm?: boolean;
@@ -58,7 +58,7 @@ export async function signAndSendInstruction(params: {
 }): Promise<string> {
   const { transaction, messageHashHex } = await buildTransaction(
     params.transport,
-    [params.instruction],
+    params.instructions,
     params.feePayer,
   );
   const signatureHex = await params.signer(messageHashHex);
@@ -89,4 +89,31 @@ export async function signAndSendInstruction(params: {
     }
     throw error;
   }
+}
+
+export async function signAndSendInstruction(params: {
+  transport: AnsTransport;
+  instruction: BuiltInstruction;
+  feePayer: ArchAddress;
+  signer: TransactionSigner;
+  confirm?: boolean;
+  /** Confirmation deadline and poll spacing; default to `waitForTransaction`'s. */
+  confirmTimeoutMs?: number;
+  confirmIntervalMs?: number;
+  /**
+   * "Has this transaction's effect become visible?" — e.g. the reverse account
+   * now resolves to the name. Authoritative when given: it reads account state
+   * rather than the transaction index, so it answers as soon as the change
+   * lands instead of when the indexer catches up.
+   */
+  isComplete?: () => Promise<boolean>;
+  /**
+   * Fired once the node has accepted the transaction, before the confirmation
+   * wait begins. The wait can run for a minute or more, and a UI with no
+   * signal here spends it still saying "waiting for approval".
+   */
+  onSubmitted?: (txid: string) => void;
+}): Promise<string> {
+  const { instruction, ...rest } = params;
+  return signAndSendInstructions({ ...rest, instructions: [instruction] });
 }

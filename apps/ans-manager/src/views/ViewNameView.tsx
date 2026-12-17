@@ -5,6 +5,7 @@ import {
   TEXT_RECORD_CATALOG,
   TESTNET_ABTC_MINT,
   TOKEN_PROGRAM_ID,
+  buildCreateAssociatedTokenAccountIdempotentInstruction,
   canonicalizeName,
   deriveTokenAta,
   isPermanentName,
@@ -52,7 +53,11 @@ import {
 } from "../lib/register-handoff";
 import { nameOwnedBy, nameRenewedPast } from "../lib/confirm-effects";
 import { formatQuoteBaseUnits, parseQuoteAmount, quoteSymbol } from "../lib/quote-amount";
-import { fetchQuoteBalance, type QuoteBalance } from "../lib/quote-balance";
+import {
+  fetchQuoteBalance,
+  readTokenAccountAmount,
+  type QuoteBalance,
+} from "../lib/quote-balance";
 import {
   REGISTRATION_YEAR_OPTIONS,
   availableRegistrationAssets,
@@ -342,34 +347,103 @@ export function ViewNameView() {
     await withWalletActor(MANAGE_ACTIONS.buy, async (actor) => {
       const buyer = decodeArchAddress(actor);
       const seller = decodeArchAddress(profile.ownerDisplay!);
-      const tokenAccounts =
-        listing.currency === "Btc"
-          ? {
-              buyerAta: deriveTokenAta(
-                buyer,
-                TESTNET_ABTC_MINT,
-                TOKEN_PROGRAM_ID,
-                ASSOCIATED_TOKEN_PROGRAM_ID,
-              ),
-              sellerAta: deriveTokenAta(
-                seller,
-                TESTNET_ABTC_MINT,
-                TOKEN_PROGRAM_ID,
-                ASSOCIATED_TOKEN_PROGRAM_ID,
-              ),
-            }
-          : undefined;
+      if (listing.currency === "Usd") {
+        const livePricing = pricing ?? (await ansClient.fetchPricingConfig());
+        if (!livePricing || !livePricing.usdtMint.some((b) => b !== 0)) {
+          throw new Error("aUSD marketplace settlement is not configured on this network.");
+        }
+        const mint = livePricing.usdtMint;
+        const buyerAta = deriveTokenAta(
+          buyer,
+          mint,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        );
+        const sellerAta = deriveTokenAta(
+          seller,
+          mint,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        );
+        const buyerAtaInfo = await ansClient.transport.readAccountInfo(buyerAta);
+        const buyerBalance = buyerAtaInfo?.data
+          ? readTokenAccountAmount(buyerAtaInfo.data)
+          : 0n;
+        if (buyerBalance < listing.price) {
+          throw new Error(
+            `Insufficient aUSD balance to buy ${canonicalName} (need ${formatQuoteAmount(listing.price, "Usd")}, have ${formatQuoteAmount(buyerBalance, "Usd")}).`,
+          );
+        }
+        return submitWithWindowArch(
+          async (buildActor) => {
+            const actualBuyer = decodeArchAddress(buildActor);
+            const actualBuyerAta = deriveTokenAta(
+              actualBuyer,
+              mint,
+              TOKEN_PROGRAM_ID,
+              ASSOCIATED_TOKEN_PROGRAM_ID,
+            );
+            return [
+              buildCreateAssociatedTokenAccountIdempotentInstruction({
+                funder: actualBuyer,
+                ata: sellerAta,
+                wallet: seller,
+                mint,
+              }),
+              ansClient.buildBuyName(actualBuyer, seller, canonicalName, "Usd", {
+                buyerAta: actualBuyerAta,
+                sellerAta,
+                mint,
+              }),
+            ];
+          },
+          undefined,
+          (buildActor) => nameOwnedBy(canonicalName, buildActor)(buildActor),
+        );
+      }
+      if (listing.currency === "Btc") {
+        const sellerAta = deriveTokenAta(
+          seller,
+          TESTNET_ABTC_MINT,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        );
+        return submitWithWindowArch(
+          async (buildActor) => {
+            const actualBuyer = decodeArchAddress(buildActor);
+            const actualBuyerAta = deriveTokenAta(
+              actualBuyer,
+              TESTNET_ABTC_MINT,
+              TOKEN_PROGRAM_ID,
+              ASSOCIATED_TOKEN_PROGRAM_ID,
+            );
+            return [
+              buildCreateAssociatedTokenAccountIdempotentInstruction({
+                funder: actualBuyer,
+                ata: sellerAta,
+                wallet: seller,
+                mint: TESTNET_ABTC_MINT,
+              }),
+              ansClient.buildBuyName(actualBuyer, seller, canonicalName, "Btc", {
+                buyerAta: actualBuyerAta,
+                sellerAta,
+              }),
+            ];
+          },
+          undefined,
+          (buildActor) => nameOwnedBy(canonicalName, buildActor)(buildActor),
+        );
+      }
       return submitWithWindowArch(
-        async () =>
+        async (buildActor) =>
           ansClient.buildBuyName(
-            buyer,
+            decodeArchAddress(buildActor),
             seller,
             canonicalName,
             listing.currency,
-            tokenAccounts,
           ),
         undefined,
-        nameOwnedBy(canonicalName, actor),
+        (buildActor) => nameOwnedBy(canonicalName, buildActor)(buildActor),
       );
     });
   }

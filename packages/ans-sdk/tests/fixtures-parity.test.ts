@@ -5,8 +5,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   assertManifestConsistency,
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  buildBuyNameInstruction,
+  buildCreateAssociatedTokenAccountIdempotentInstruction,
+  buildListNameInstruction,
   canonicalizeName,
   decodeInstruction,
+  decodeListingAccount,
   decodeNameAccount,
   decodePricingConfig,
   decodeRecordAccount,
@@ -19,6 +24,7 @@ import {
   deriveReverseAddress,
   deriveTokenAta,
   encodeInstruction,
+  encodeListingAccount,
   encodeNameAccount,
   encodePricingConfig,
   encodeRecordAccount,
@@ -33,6 +39,8 @@ import {
   resolveOwner,
   resolvePrimary,
   resolveRecord,
+  SYSTEM_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
 } from "../src/index.js";
 import { namespaceHash as hashNamespace } from "../src/hash.js";
 
@@ -56,9 +64,11 @@ const fixtures = JSON.parse(
   accounts: {
     registry_config: string;
     pricing_config: string;
+    pricing_config_v2: string;
     name_account: string;
     record_account: string;
     reverse_account: string;
+    listing_account_usd: string;
   };
   instructions: Record<string, string>;
   resolution: {
@@ -122,6 +132,7 @@ describe("Rust fixture parity", () => {
     const nameBytes = hexToBytes(fixtures.accounts.name_account);
     const recordBytes = hexToBytes(fixtures.accounts.record_account);
     const reverseBytes = hexToBytes(fixtures.accounts.reverse_account);
+    const listingUsdBytes = hexToBytes(fixtures.accounts.listing_account_usd);
 
     expect(Buffer.from(encodeRegistryConfig(decodeRegistryConfig(registryBytes))).toString("hex")).toBe(
       fixtures.accounts.registry_config,
@@ -140,6 +151,12 @@ describe("Rust fixture parity", () => {
     );
     expect(Buffer.from(encodeReverseAccount(decodeReverseAccount(reverseBytes))).toString("hex")).toBe(
       fixtures.accounts.reverse_account,
+    );
+    const decodedUsdListing = decodeListingAccount(listingUsdBytes);
+    expect(decodedUsdListing.currency).toBe("Usd");
+    expect(decodedUsdListing.price).toBe(25_000_000n);
+    expect(Buffer.from(encodeListingAccount(decodedUsdListing)).toString("hex")).toBe(
+      fixtures.accounts.listing_account_usd,
     );
   });
 
@@ -190,6 +207,16 @@ describe("Rust fixture parity", () => {
     expect(Buffer.from(encodeInstruction({ kind: "ClearPrimary" })).toString("hex")).toBe(
       fixtures.instructions.clear_primary,
     );
+    expect(
+      Buffer.from(
+        encodeInstruction({
+          kind: "ListName",
+          nameHash: hash,
+          currency: "Usd",
+          price: 25_000_000n,
+        }),
+      ).toString("hex"),
+    ).toBe(fixtures.instructions.list_name_usd);
     expect(
       Buffer.from(
         encodeInstruction({
@@ -288,5 +315,88 @@ describe("Rust fixture parity", () => {
         registryConfig: "0".repeat(64),
       }),
     ).toThrow(/unset/);
+  });
+
+  it("builds USD listing, purchase, and idempotent ATA instructions with pricingConfig", () => {
+    const configAddr = hexToBytes(fixtures.derivations.config);
+    const pricingAddr = hexToBytes(fixtures.derivations.pricing);
+    const buyer = hexToBytes("aa".repeat(32));
+    const seller = owner;
+    const mint = hexToBytes("11".repeat(32));
+    const buyerAta = deriveTokenAta(buyer, mint, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
+    const sellerAta = deriveTokenAta(seller, mint, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
+
+    const archList = buildListNameInstruction({
+      programId,
+      seller,
+      registryConfig: configAddr,
+      namespace: ".arch",
+      name: "alice.arch",
+      currency: "Arch",
+      price: 1_000_000_000n,
+    });
+    expect(archList.accounts).toHaveLength(5);
+
+    const usdList = buildListNameInstruction({
+      programId,
+      seller,
+      registryConfig: configAddr,
+      pricingConfig: pricingAddr,
+      namespace: ".arch",
+      name: "alice.arch",
+      currency: "Usd",
+      price: 25_000_000n,
+    });
+    expect(usdList.accounts).toHaveLength(6);
+    expect(usdList.accounts[5]!.pubkey).toEqual(pricingAddr);
+
+    expect(() =>
+      buildListNameInstruction({
+        programId,
+        seller,
+        registryConfig: configAddr,
+        namespace: ".arch",
+        name: "alice.arch",
+        currency: "Usd",
+        price: 25_000_000n,
+      }),
+    ).toThrow(/pricingConfig/);
+
+    const usdBuy = buildBuyNameInstruction({
+      programId,
+      buyer,
+      seller,
+      registryConfig: configAddr,
+      pricingConfig: pricingAddr,
+      namespace: ".arch",
+      name: "alice.arch",
+      currency: "Usd",
+      buyerAta,
+      sellerAta,
+      mint,
+    });
+    expect(usdBuy.accounts).toHaveLength(10);
+    expect(usdBuy.accounts[5]!.pubkey).toEqual(buyerAta);
+    expect(usdBuy.accounts[6]!.pubkey).toEqual(sellerAta);
+    expect(usdBuy.accounts[7]!.pubkey).toEqual(mint);
+    expect(usdBuy.accounts[8]!.pubkey).toEqual(TOKEN_PROGRAM_ID);
+    expect(usdBuy.accounts[9]!.pubkey).toEqual(pricingAddr);
+
+    const createAta = buildCreateAssociatedTokenAccountIdempotentInstruction({
+      funder: buyer,
+      ata: sellerAta,
+      wallet: seller,
+      mint,
+    });
+    expect(createAta.programId).toEqual(ASSOCIATED_TOKEN_PROGRAM_ID);
+    expect(createAta.accounts.map((a) => a.pubkey)).toEqual([
+      buyer,
+      sellerAta,
+      seller,
+      mint,
+      SYSTEM_PROGRAM_ID,
+      TOKEN_PROGRAM_ID,
+    ]);
+    expect(Array.from(createAta.data)).toEqual([1]);
   });
 });

@@ -1,5 +1,6 @@
 import { encodeInstruction } from "../codec/instruction.js";
 import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
   SYSTEM_PROGRAM_ID,
   TESTNET_ABTC_MINT,
   TOKEN_PROGRAM_ID,
@@ -256,19 +257,33 @@ export function buildListNameInstruction(params: {
   name: string;
   currency: QuoteCurrency;
   price: bigint;
+  pricingConfig?: ArchAddress;
+  networkId?: number;
 }): BuiltInstruction {
   const hash = nameHash(params.name);
   const nameAccount = deriveNameAddress(params.programId, params.namespace, hash);
   const listingAccount = deriveListingAddress(params.programId, params.namespace, hash);
+  const accounts = [
+    meta(params.seller, true, true),
+    meta(params.registryConfig, false, false),
+    meta(nameAccount, false, false),
+    meta(listingAccount, false, true),
+    meta(SYSTEM_PROGRAM_ID, false, false),
+  ];
+  if (params.currency === "Usd") {
+    const pricingConfig =
+      params.pricingConfig ??
+      (params.networkId !== undefined
+        ? derivePricingAddress(params.programId, params.networkId, params.namespace)
+        : undefined);
+    if (!pricingConfig) {
+      throw new Error("USD listings require pricingConfig or networkId");
+    }
+    accounts.push(meta(pricingConfig, false, false));
+  }
   return {
     programId: params.programId,
-    accounts: [
-      meta(params.seller, true, true),
-      meta(params.registryConfig, false, false),
-      meta(nameAccount, false, false),
-      meta(listingAccount, false, true),
-      meta(SYSTEM_PROGRAM_ID, false, false),
-    ],
+    accounts,
     data: encodeInstruction({
       kind: "ListName",
       nameHash: hash,
@@ -303,6 +318,28 @@ export function buildCancelListingInstruction(params: {
   };
 }
 
+export function buildCreateAssociatedTokenAccountIdempotentInstruction(params: {
+  funder: ArchAddress;
+  ata: ArchAddress;
+  wallet: ArchAddress;
+  mint: ArchAddress;
+  tokenProgramId?: ArchAddress;
+  associatedTokenProgramId?: ArchAddress;
+}): BuiltInstruction {
+  return {
+    programId: params.associatedTokenProgramId ?? ASSOCIATED_TOKEN_PROGRAM_ID,
+    accounts: [
+      meta(params.funder, true, true),
+      meta(params.ata, false, true),
+      meta(params.wallet, false, false),
+      meta(params.mint, false, false),
+      meta(SYSTEM_PROGRAM_ID, false, false),
+      meta(params.tokenProgramId ?? TOKEN_PROGRAM_ID, false, false),
+    ],
+    data: new Uint8Array([1]),
+  };
+}
+
 export function buildBuyNameInstruction(params: {
   programId: ArchAddress;
   buyer: ArchAddress;
@@ -313,6 +350,9 @@ export function buildBuyNameInstruction(params: {
   currency: QuoteCurrency;
   buyerAta?: ArchAddress;
   sellerAta?: ArchAddress;
+  mint?: ArchAddress;
+  pricingConfig?: ArchAddress;
+  networkId?: number;
 }): BuiltInstruction {
   const hash = nameHash(params.name);
   const nameAccount = deriveNameAddress(params.programId, params.namespace, hash);
@@ -331,8 +371,27 @@ export function buildBuyNameInstruction(params: {
     accounts.push(
       meta(params.buyerAta, false, true),
       meta(params.sellerAta, false, true),
-      meta(TESTNET_ABTC_MINT, false, false),
+      meta(params.mint ?? TESTNET_ABTC_MINT, false, false),
       meta(TOKEN_PROGRAM_ID, false, false),
+    );
+  } else if (params.currency === "Usd") {
+    if (!params.buyerAta || !params.sellerAta || !params.mint) {
+      throw new Error("USD purchases require buyer ATA, seller ATA, and aUSD mint");
+    }
+    const pricingConfig =
+      params.pricingConfig ??
+      (params.networkId !== undefined
+        ? derivePricingAddress(params.programId, params.networkId, params.namespace)
+        : undefined);
+    if (!pricingConfig) {
+      throw new Error("USD purchases require pricingConfig or networkId");
+    }
+    accounts.push(
+      meta(params.buyerAta, false, true),
+      meta(params.sellerAta, false, true),
+      meta(params.mint, false, false),
+      meta(TOKEN_PROGRAM_ID, false, false),
+      meta(pricingConfig, false, false),
     );
   }
   return {

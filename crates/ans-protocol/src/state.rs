@@ -171,14 +171,16 @@ pub struct ReverseAccount {
     pub updated_at_slot: u64,
 }
 
-/// Fixed-price marketplace quote asset for testnet v1.
+/// Fixed-price marketplace quote asset.
 ///
-/// - [`QuoteCurrency::Arch`] — native ARCH lamports via system transfer
+/// - [`QuoteCurrency::Arch`] — native ARCH lamports via system transfer (9 decimals)
 /// - [`QuoteCurrency::Btc`] — Arch Bitcoin (aBTC) SPL-token units (8 decimals)
+/// - [`QuoteCurrency::Usd`] — Arch USD (aUSD) SPL-token units (6 decimals; listings only)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum QuoteCurrency {
     Arch,
     Btc,
+    Usd,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]

@@ -2,6 +2,7 @@
  * Domain profile tab helpers (SNS-style Details / Offers / Activity).
  */
 
+import type { QuoteCurrency } from "@arch-network/ans-sdk";
 import { formatQuoteBaseUnits, quoteSymbol } from "./quote-amount";
 
 export type DomainProfileTab = "details" | "offers" | "activity";
@@ -15,7 +16,7 @@ export function parseDomainProfileTab(
 
 export function formatQuoteAmount(
   price: bigint,
-  currency: "Arch" | "Btc",
+  currency: QuoteCurrency,
 ): string {
   return `${formatQuoteBaseUnits(price, currency)} ${quoteSymbol(currency)}`;
 }

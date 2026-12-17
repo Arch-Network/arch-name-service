@@ -3,14 +3,19 @@ import type { QuoteCurrency } from "@arch-network/ans-sdk";
 export const QUOTE_DECIMALS: Record<QuoteCurrency, number> = {
   Arch: 9,
   Btc: 8,
+  Usd: 6,
 };
 
 export function quoteSymbol(currency: QuoteCurrency): string {
-  return currency === "Btc" ? "aBTC" : "ARCH";
+  if (currency === "Btc") return "aBTC";
+  if (currency === "Usd") return "aUSD";
+  return "ARCH";
 }
 
 export function quoteBaseUnit(currency: QuoteCurrency): string {
-  return currency === "Btc" ? "sats" : "lamports";
+  if (currency === "Btc") return "sats";
+  if (currency === "Usd") return "base units";
+  return "lamports";
 }
 
 export function parseQuoteAmount(

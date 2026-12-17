@@ -62,7 +62,7 @@ pub enum NameInstruction {
         name_hash: [u8; 32],
     },
     /// Buyer purchases an active listing. Payment asset is taken from the
-    /// listing currency (ARCH lamports or aBTC token transfer).
+    /// listing currency (ARCH lamports, aBTC, or aUSD SPL token transfer).
     BuyName {
         name_hash: [u8; 32],
     },

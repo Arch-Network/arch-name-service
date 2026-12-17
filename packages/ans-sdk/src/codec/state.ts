@@ -32,7 +32,7 @@ import { BorshWriter } from "./writer.js";
 
 const BITCOIN_NETWORKS: BitcoinNetwork[] = ["mainnet", "testnet", "signet", "regtest"];
 const RECORD_TYPES: RecordType[] = ["ArchOwner", "BitcoinTaproot", "TokenAta", "Text"];
-const QUOTE_CURRENCIES: QuoteCurrency[] = ["Arch", "Btc"];
+const QUOTE_CURRENCIES: QuoteCurrency[] = ["Arch", "Btc", "Usd"];
 
 export function encodeHeader(header: AccountHeader, writer = new BorshWriter()): BorshWriter {
   return writer.bytes(header.discriminator).bool(header.initialized).u16(header.stateVersion);

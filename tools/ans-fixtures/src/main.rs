@@ -8,11 +8,12 @@ use ans_protocol::{
     name::{canonicalize_name, name_hash},
     resolve::{resolve_owner, resolve_primary, resolve_record, AccountAt},
     state::{
-        encode_pricing_config, encode_state, AccountHeader, BitcoinNetwork, NameAccount,
-        PricingConfig, PricingConfigV1, RecordAccount, RecordType, RecordValue, RegistryConfig,
-        ReverseAccount, TokenProgramConfig, DEFAULT_GRACE_PERIOD_SECS, NAME_ACCOUNT_DISCRIMINATOR,
-        PRICING_CONFIG_DISCRIMINATOR, PRICING_STATE_VERSION_V2, RECORD_ACCOUNT_DISCRIMINATOR,
-        REGISTRY_CONFIG_DISCRIMINATOR, REVERSE_ACCOUNT_DISCRIMINATOR,
+        encode_pricing_config, encode_state, AccountHeader, BitcoinNetwork, ListingAccount,
+        NameAccount, PricingConfig, PricingConfigV1, QuoteCurrency, RecordAccount, RecordType,
+        RecordValue, RegistryConfig, ReverseAccount, TokenProgramConfig, DEFAULT_GRACE_PERIOD_SECS,
+        LISTING_ACCOUNT_DISCRIMINATOR, NAME_ACCOUNT_DISCRIMINATOR, PRICING_CONFIG_DISCRIMINATOR,
+        PRICING_STATE_VERSION_V2, RECORD_ACCOUNT_DISCRIMINATOR, REGISTRY_CONFIG_DISCRIMINATOR,
+        REVERSE_ACCOUNT_DISCRIMINATOR,
     },
     validate::{derive_token_ata, encode_taproot_address},
     NameInstruction,
@@ -61,6 +62,7 @@ struct AccountFixtures {
     name_account: String,
     record_account: String,
     reverse_account: String,
+    listing_account_usd: String,
 }
 
 #[derive(Serialize)]
@@ -72,6 +74,7 @@ struct InstructionFixtures {
     set_record_arch_owner: String,
     set_primary: String,
     clear_primary: String,
+    list_name_usd: String,
     set_pricing: String,
     set_tiered_pricing: String,
 }
@@ -122,6 +125,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         primary_name_hash: hash,
         binding_nonce: 8,
         updated_at_slot: 120,
+    };
+    let listing_usd = ListingAccount {
+        header: AccountHeader::initialized(LISTING_ACCOUNT_DISCRIMINATOR),
+        name_hash: hash,
+        seller: OWNER,
+        currency: QuoteCurrency::Usd,
+        price: 25_000_000,
+        created_at_slot: 0,
+        active: true,
     };
     let pricing_v1 = PricingConfigV1 {
         header: AccountHeader::initialized(PRICING_CONFIG_DISCRIMINATOR),
@@ -224,6 +236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             name_account: hex(&encode_state(&name)),
             record_account: hex(&encode_state(&record)),
             reverse_account: hex(&encode_state(&reverse)),
+            listing_account_usd: hex(&encode_state(&listing_usd)),
         },
         instructions: InstructionFixtures {
             initialize_registry: hex(&to_vec(&NameInstruction::InitializeRegistry {
@@ -250,6 +263,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })?),
             set_primary: hex(&to_vec(&NameInstruction::SetPrimary { name_hash: hash })?),
             clear_primary: hex(&to_vec(&NameInstruction::ClearPrimary)?),
+            list_name_usd: hex(&to_vec(&NameInstruction::ListName {
+                name_hash: hash,
+                currency: QuoteCurrency::Usd,
+                price: 25_000_000,
+            })?),
             set_pricing: hex(&to_vec(&NameInstruction::SetPricing {
                 usdt_mint: [0x11; 32],
                 usdt_treasury_ata: [0x12; 32],

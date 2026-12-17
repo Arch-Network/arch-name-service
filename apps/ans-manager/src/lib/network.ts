@@ -140,7 +140,16 @@ export function getActiveExplorerRestUrl(
   return raw.replace(/\/+$/, "");
 }
 
-/** Mainnet marketplace quotes are ARCH-only; testnet enables ARCH + aBTC. */
+/** Fixed-price listing currencies: ARCH + aUSD on mainnet, plus aBTC on testnet. */
+export function allowedListingCurrencies(
+  network: AnsNetwork = getActiveNetwork(),
+): readonly QuoteCurrency[] {
+  return network === "testnet"
+    ? (["Arch", "Usd", "Btc"] as const)
+    : (["Arch", "Usd"] as const);
+}
+
+/** Offer quote currencies: ARCH-only on mainnet; ARCH + aBTC on testnet. */
 export function allowedQuoteCurrencies(
   network: AnsNetwork = getActiveNetwork(),
 ): readonly QuoteCurrency[] {

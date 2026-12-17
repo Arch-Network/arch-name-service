@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   canonicalizeName,
   parseTaprootAddress,
+  type QuoteCurrency,
 } from "@arch-network/ans-sdk";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ExplorerLink } from "../components/ExplorerLink";
@@ -16,7 +17,7 @@ import { useWalletRecovery } from "../hooks/useWalletRecovery";
 import {
   accountMismatchFromError,
   actingArchAddress,
-  allowedQuoteCurrencies,
+  allowedListingCurrencies,
   ansClient,
   archAddressesEqual,
   confirmingNotice,
@@ -83,9 +84,10 @@ export function ManageView() {
   const [activePane, setActivePane] = useState<ManagePane>("identity");
   const [transferTo, setTransferTo] = useState("");
   const [listPrice, setListPrice] = useState("");
-  const [listCurrency, setListCurrency] = useState<"Arch" | "Btc">("Arch");
+  const [listCurrency, setListCurrency] = useState<QuoteCurrency>("Arch");
+  const [usdListingAvailable, setUsdListingAvailable] = useState(true);
   const [activeListing, setActiveListing] = useState<{
-    currency: "Arch" | "Btc";
+    currency: QuoteCurrency;
     price: bigint;
   } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -192,8 +194,14 @@ export function ManageView() {
             ]),
           ),
         }));
-        const listing = await ansClient.fetchListing(canonicalName);
+        const [listing, pricing] = await Promise.all([
+          ansClient.fetchListing(canonicalName),
+          ansClient.fetchPricingConfig().catch(() => null),
+        ]);
         if (!cancelled) {
+          setUsdListingAvailable(
+            Boolean(pricing && pricing.usdtMint.some((b) => b !== 0)),
+          );
           setActiveListing(
             listing
               ? { currency: listing.currency, price: listing.price }
@@ -398,6 +406,16 @@ export function ManageView() {
     profile?.ownerDisplay && acting && !archAddressesEqual(profile.ownerDisplay, acting)
       ? { owner: profile.ownerDisplay, acting }
       : null;
+
+  const listingCurrencies = useMemo(() => {
+    const allowed = allowedListingCurrencies();
+    return usdListingAvailable
+      ? allowed
+      : allowed.filter((currency) => currency !== "Usd");
+  }, [usdListingAvailable]);
+  const effectiveListCurrency: QuoteCurrency = listingCurrencies.includes(listCurrency)
+    ? listCurrency
+    : (listingCurrencies[0] ?? "Arch");
 
   const approval = approvalNotice(progress, "update");
   const confirming = confirmingNotice(progress, "update");
@@ -654,10 +672,8 @@ export function ManageView() {
                   <>
                     <QuoteAmountSelector
                       amount={listPrice}
-                      currency={
-                        allowedQuoteCurrencies().includes(listCurrency) ? listCurrency : "Arch"
-                      }
-                      allowedCurrencies={allowedQuoteCurrencies()}
+                      currency={effectiveListCurrency}
+                      allowedCurrencies={listingCurrencies}
                       label="Listing price"
                       onAmountChange={setListPrice}
                       onCurrencyChange={setListCurrency}
@@ -670,17 +686,10 @@ export function ManageView() {
                           busy ||
                           !ready ||
                           !canonicalName ||
-                          (parseQuoteAmount(
-                            listPrice,
-                            allowedQuoteCurrencies().includes(listCurrency)
-                              ? listCurrency
-                              : "Arch",
-                          ) ?? 0n) <= 0n
+                          (parseQuoteAmount(listPrice, effectiveListCurrency) ?? 0n) <= 0n
                         }
                         onClick={() => {
-                          const currency = allowedQuoteCurrencies().includes(listCurrency)
-                            ? listCurrency
-                            : "Arch";
+                          const currency = effectiveListCurrency;
                           const price = parseQuoteAmount(listPrice, currency);
                           if (price === null || price <= 0n) return;
                           void run(

@@ -269,6 +269,7 @@ export function ExploreView() {
       : `${visible.length.toLocaleString()} registered`;
 
   const floorArch = globalStats.floors.Arch;
+  const floorUsd = globalStats.floors.Usd;
   const floorBtc = globalStats.floors.Btc;
 
   return (
@@ -350,9 +351,9 @@ export function ExploreView() {
           <span className="open-metric-value mono">
             {loading
               ? "—"
-              : !floorArch && !floorBtc
+              : !floorArch && !floorUsd && !floorBtc
                 ? "—"
-                : [floorArch, floorBtc]
+                : [floorArch, floorUsd, floorBtc]
                     .filter(Boolean)
                     .map((entry) => formatListingPrice(entry!))
                     .join(" · ")}
@@ -520,7 +521,7 @@ export function ExploreView() {
         </div>
         {listedOnly && visible.length > 0 ? (
           <p className="hig-section-caption">
-            Mixed ARCH and aBTC listings sort by displayed unit amount. Open any name to buy or make an offer.
+            Mixed ARCH, aUSD, and aBTC listings sort by displayed unit amount. Open any name to buy or make an offer.
           </p>
         ) : null}
       </section>
